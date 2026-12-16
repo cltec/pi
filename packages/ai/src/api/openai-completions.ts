@@ -174,6 +174,7 @@ type ResolvedOpenAICompletionsCompat = Omit<
 	thinkingTokenBudgetField?: OpenAICompletionsCompat["thinkingTokenBudgetField"];
 	supportsMidConvoSystemMessages?: OpenAICompletionsCompat["supportsMidConvoSystemMessages"];
 	supportsMidConvoToolAdditions?: OpenAICompletionsCompat["supportsMidConvoToolAdditions"];
+	wrapRootObjectAnyOf?: boolean;
 	vllmPriority?: OpenAICompletionsCompat["vllmPriority"];
 };
 
@@ -1440,18 +1441,50 @@ function convertTools(
 			};
 		}
 
-		const strict = resolveJsonSchemaStrictSampling(tool, compat.supportsStrictMode !== false);
+		const requestTool = compat.wrapRootObjectAnyOf ? wrapRootObjectAnyOf(tool) : tool;
+		const strict = resolveJsonSchemaStrictSampling(requestTool, compat.supportsStrictMode !== false);
 		return {
 			type: "function",
 			function: {
 				name: tool.name,
 				description: tool.description,
-				parameters: getJsonSchemaToolParameters(tool, strict) as Record<string, unknown>,
+				parameters: getJsonSchemaToolParameters(requestTool, strict) as Record<string, unknown>,
 				// Only include strict if provider supports it. Some reject unknown fields.
 				...(compat.supportsStrictMode !== false && { strict: strict ?? false }),
 			},
 		};
 	});
+}
+
+function wrapRootObjectAnyOf(tool: Tool): Tool {
+	// Tool parameters can be plain JSON Schemas whose keywords are not in the Tool type.
+	const parameters = tool.parameters as Record<string, unknown>;
+	const { anyOf, allOf } = parameters;
+	if (parameters.type !== "object" || !Array.isArray(anyOf) || anyOf.length === 0) return tool;
+	if (allOf !== undefined) {
+		if (!Array.isArray(allOf) || allOf.length === 0) return tool;
+		for (const clause of allOf) {
+			if (typeof clause !== "boolean" && (typeof clause !== "object" || clause === null || Array.isArray(clause))) {
+				return tool;
+			}
+		}
+	}
+	// Moving anyOf may invalidate JSON pointers into it.
+	if (hasSchemaReference(parameters)) return tool;
+	const { anyOf: _anyOf, ...rest } = parameters;
+	return { ...tool, parameters: { ...rest, allOf: [...(allOf ?? []), { anyOf }] } };
+}
+
+// shortcut: reference-like keys in literal data also block the rewrite; use a schema-aware walk if this blocks real tools.
+function hasSchemaReference(value: unknown): boolean {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		Object.entries(value).some(
+			([key, child]) =>
+				key === "$ref" || key === "$dynamicRef" || key === "$recursiveRef" || hasSchemaReference(child),
+		)
+	);
 }
 
 function parseChunkUsage(
@@ -1622,6 +1655,9 @@ function detectCompat(model: Model<"openai-completions">): ResolvedOpenAIComplet
 		supportsOpenAIGrammarTools: false,
 		supportsMidConvoSystemMessages: false,
 		supportsMidConvoToolAdditions: false,
+		wrapRootObjectAnyOf:
+			provider === "github-copilot" &&
+			(model.id === "gemini-4-hydrogen" || model.id === "gemini-4-neon" || model.id === "gemini-4-carbon"),
 		cacheControlFormat,
 		sendSessionAffinityHeaders: isOpenRouter,
 		sessionAffinityFormat: isOpenRouter ? "openrouter" : "openai",
@@ -1677,6 +1713,7 @@ function getCompat(model: Model<"openai-completions">): ResolvedOpenAICompletion
 			model.compat.supportsMidConvoSystemMessages ?? detected.supportsMidConvoSystemMessages,
 		supportsMidConvoToolAdditions:
 			model.compat.supportsMidConvoToolAdditions ?? detected.supportsMidConvoToolAdditions,
+		wrapRootObjectAnyOf: detected.wrapRootObjectAnyOf,
 		cacheControlFormat: model.compat.cacheControlFormat ?? detected.cacheControlFormat,
 		sendSessionAffinityHeaders: model.compat.sendSessionAffinityHeaders ?? detected.sendSessionAffinityHeaders,
 		sessionAffinityFormat: model.compat.sessionAffinityFormat ?? detected.sessionAffinityFormat,
