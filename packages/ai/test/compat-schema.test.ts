@@ -23,6 +23,7 @@ function defaults(schema: { readonly [keyword: string]: unknown }): Record<strin
 describe("compatibility schemas", () => {
 	it("preserves property types in the provider superset", () => {
 		expectTypeOf<ProviderCompat["supportsStore"]>().toEqualTypeOf<boolean | undefined>();
+		expectTypeOf<ProviderCompat["wrapRootObjectAnyOf"]>().toEqualTypeOf<boolean | undefined>();
 		expectTypeOf<ProviderCompat["sessionAffinityFormat"]>().toEqualTypeOf<
 			"openai" | "openai-nosession" | "openrouter" | undefined
 		>();
@@ -30,6 +31,7 @@ describe("compatibility schemas", () => {
 
 	it("preserves API-specific defaults", () => {
 		const completionsDefaults = defaults(OpenAICompletionsCompatSchema);
+		expect(completionsDefaults).not.toHaveProperty("wrapRootObjectAnyOf");
 		expect(completionsDefaults).not.toHaveProperty("thinkingFormat");
 		expect(completionsDefaults).not.toHaveProperty("supportsLongCacheRetention");
 		expect(defaults(OpenAIResponsesCompatSchema)).toMatchObject({ supportsDeveloperRole: true });

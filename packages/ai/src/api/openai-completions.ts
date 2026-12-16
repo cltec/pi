@@ -40,6 +40,7 @@ import { AssistantMessageEventStream } from "../utils/event-stream.ts";
 import { shortHash } from "../utils/hash.ts";
 import { headersToRecord } from "../utils/headers.ts";
 import { type ClientIdentity, getIdentityHeaders } from "../utils/identity.ts";
+import { normalizeToolSchemaForOpenAI } from "../utils/normalize-json-schema.ts";
 import {
 	applyOpenRouterReportedCost,
 	isOpenRouterModel,
@@ -166,6 +167,7 @@ type ResolvedOpenAICompletionsCompat = Omit<
 	| "thinkingTokenBudgetField"
 	| "supportsMidConvoSystemMessages"
 	| "supportsMidConvoToolAdditions"
+	| "wrapRootObjectAnyOf"
 	| "vllmPriority"
 > & {
 	cacheControlFormat?: OpenAICompletionsCompat["cacheControlFormat"];
@@ -174,6 +176,7 @@ type ResolvedOpenAICompletionsCompat = Omit<
 	thinkingTokenBudgetField?: OpenAICompletionsCompat["thinkingTokenBudgetField"];
 	supportsMidConvoSystemMessages?: OpenAICompletionsCompat["supportsMidConvoSystemMessages"];
 	supportsMidConvoToolAdditions?: OpenAICompletionsCompat["supportsMidConvoToolAdditions"];
+	wrapRootObjectAnyOf?: OpenAICompletionsCompat["wrapRootObjectAnyOf"];
 	vllmPriority?: OpenAICompletionsCompat["vllmPriority"];
 };
 
@@ -1440,13 +1443,19 @@ function convertTools(
 			};
 		}
 
-		const strict = resolveJsonSchemaStrictSampling(tool, compat.supportsStrictMode !== false);
+		const normalizedTool = {
+			...tool,
+			parameters: normalizeToolSchemaForOpenAI(tool.parameters, {
+				wrapRootObjectAnyOf: compat.wrapRootObjectAnyOf,
+			}) as Tool["parameters"],
+		};
+		const strict = resolveJsonSchemaStrictSampling(normalizedTool, compat.supportsStrictMode !== false);
 		return {
 			type: "function",
 			function: {
 				name: tool.name,
 				description: tool.description,
-				parameters: getJsonSchemaToolParameters(tool, strict) as Record<string, unknown>,
+				parameters: getJsonSchemaToolParameters(normalizedTool, strict) as Record<string, unknown>,
 				// Only include strict if provider supports it. Some reject unknown fields.
 				...(compat.supportsStrictMode !== false && { strict: strict ?? false }),
 			},
@@ -1622,6 +1631,9 @@ function detectCompat(model: Model<"openai-completions">): ResolvedOpenAIComplet
 		supportsOpenAIGrammarTools: false,
 		supportsMidConvoSystemMessages: false,
 		supportsMidConvoToolAdditions: false,
+		wrapRootObjectAnyOf:
+			provider === "github-copilot" &&
+			(model.id === "gemini-4-hydrogen" || model.id === "gemini-4-neon" || model.id === "gemini-4-carbon"),
 		cacheControlFormat,
 		sendSessionAffinityHeaders: isOpenRouter,
 		sessionAffinityFormat: isOpenRouter ? "openrouter" : "openai",
@@ -1677,6 +1689,7 @@ function getCompat(model: Model<"openai-completions">): ResolvedOpenAICompletion
 			model.compat.supportsMidConvoSystemMessages ?? detected.supportsMidConvoSystemMessages,
 		supportsMidConvoToolAdditions:
 			model.compat.supportsMidConvoToolAdditions ?? detected.supportsMidConvoToolAdditions,
+		wrapRootObjectAnyOf: model.compat.wrapRootObjectAnyOf ?? detected.wrapRootObjectAnyOf,
 		cacheControlFormat: model.compat.cacheControlFormat ?? detected.cacheControlFormat,
 		sendSessionAffinityHeaders: model.compat.sendSessionAffinityHeaders ?? detected.sendSessionAffinityHeaders,
 		sessionAffinityFormat: model.compat.sessionAffinityFormat ?? detected.sessionAffinityFormat,

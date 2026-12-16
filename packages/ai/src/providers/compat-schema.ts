@@ -332,6 +332,10 @@ const OpenAICompletionsCompatProperties = {
 			default: false,
 		}),
 	),
+	wrapRootObjectAnyOf: optionalCompatBoolean({
+		description:
+			"Whether to wrap root object anyOf constraints in allOf. Default: auto-detected for verified models.",
+	}),
 	supportsStrictMode: optionalCompatBoolean({
 		description:
 			"Whether the provider supports the strict field in tool definitions. Generated capable models enable it explicitly.",
