@@ -13,6 +13,10 @@ const POLICY = "test/things/policy.test.ts";
 const POLICY_COMPILE = "test/things/policy-compile.test.ts";
 const MAKE_POLICY = "test/things/make-policy.test.ts";
 
+/** A seeded kind's values and locks from the files (`policy-push.ts`, `policy-locks.ts`, `policy-records.ts`). */
+const POLICY_PUSH = "test/things/policy-push.test.ts";
+const POLICY_LOCKS = "test/things/policy-locks.test.ts";
+
 /** The children, inert ancestors and paths to presence held through `Workspace` (ERNDL-1410). */
 const WORKSPACE_OBJECT = "test/things/workspace-object.test.ts";
 
@@ -163,8 +167,8 @@ const APPLIES_ONLY_BELOW: readonly Mutation[] = [
 	{
 		rule: "appliesOnlyBelow: a thing's Settings face offers Override here only where makes offers the kind",
 		file: "plugins/things/thing-settings.tsx",
-		find: "&& !row.hidden && makes !== undefined && mayMake(makes, { name: row.kind });",
-		replace: "&& !row.hidden;",
+		find: "const offered = !row.hidden && makes !== undefined && mayMake(makes, { name: row.kind });",
+		replace: "const offered = !row.hidden;",
 		tests: ["plugins/things/test/thing-row-sheet.test.ts"],
 		fails: "no Override here on its Settings face",
 	},
@@ -918,16 +922,16 @@ const MOVED_IN: readonly Mutation[] = [
 	{
 		rule: "a contract declared linger: false is given back at the turn's end (page audit M3)",
 		file: "src/api/v1/web/held-store.ts",
-		find: "\t\tif (!lingers(entry.Type)) {\n",
-		replace: "\t\tif (false) {\n",
+		find: "\t\tif (!lingers(entry.Type) || !this.#takenSinceApply(entry)) {\n",
+		replace: "\t\tif (!this.#takenSinceApply(entry)) {\n",
 		tests: ["test/held-hooks.test.tsx"],
 		fails: "the counted reference given back",
 	},
 	{
 		rule: "a linger: false reference taken again in the turn is kept (page audit M3)",
 		file: "src/api/v1/web/held-store.ts",
-		find: "\t\t\t\tif (entry.users === 0 && this.#current(entry) === entry) this.#release(entry);\n",
-		replace: "\t\t\t\tif (this.#current(entry) === entry) this.#release(entry);\n",
+		find: "\t\t\t\tif (entry.users === 0 && !this.#lingering.has(entry) && this.#current(entry) === entry)\n",
+		replace: "\t\t\t\tif (!this.#lingering.has(entry) && this.#current(entry) === entry)\n",
 		tests: ["test/held-hooks.test.tsx"],
 		fails: "the replayed mount kept the counted reference",
 	},
@@ -966,8 +970,8 @@ const MOVED_IN: readonly Mutation[] = [
 	{
 		rule: "ERNDL-1271 moved-in: useMessageText answers one function per language (in a browser)",
 		file: "src/things/texts.ts",
-		find: "return useCallback((message: MessageData) => messageText(message, language), [language]);",
-		replace: "return (message: MessageData) => messageText(message, language);",
+		find: "return useMemo(() => (message: MessageData) => messageText(message, state.read()), [state, language]);",
+		replace: "return (message: MessageData) => messageText(message, state.read());",
 		tests: [HOOKS.texts],
 		fails: "a render keeps both functions",
 	},
@@ -1426,8 +1430,8 @@ const GUESTS_ROWS: readonly Mutation[] = [
 	{
 		rule: "ERNDL-1502: the invite route answers a refusal's reason",
 		file: "plugins/sign-in/invite.ts",
-		find: 'if (made.kind === "refused") return linkRefused(undefined, made.reason);',
-		replace: 'if (made.kind === "refused") return linkRefused(undefined, "invalid");',
+		find: 'if (made.kind === "refused") return answer(linkRefused(undefined, made.reason));',
+		replace: 'if (made.kind === "refused") return answer(linkRefused(undefined, "invalid"));',
 		tests: ["plugins/sign-in/test/invite.test.ts"],
 		fails: "the inviter",
 	},
@@ -1663,6 +1667,14 @@ const MAKING_4A: readonly Mutation[] = [
 		find: "useAbove: mine !== undefined && !mine.fixed && may.move,",
 		replace: "useAbove: mine !== undefined && may.move,",
 		tests: ["test/things/override-state.test.ts"],
+	},
+	{
+		rule: "inEffectOf: the one in effect is of the kind asked, among rows of other kinds",
+		file: "src/things/override-state.ts",
+		find: "return rows.findLast((row) => row.kind === kind && applies(row));",
+		replace: "return rows.findLast((row) => applies(row));",
+		tests: ["test/things/override-state.test.ts"],
+		fails: "nearest shown, let in",
 	},
 	{
 		rule: "4a the run: a row naming another app ends it",
@@ -2106,22 +2118,22 @@ const REVIEW_1503: readonly Mutation[] = [
 	{
 		rule: "things-decisions 235: one of the quiet kind shown by its own switch applies",
 		file: "src/things/rules.ts",
-		find: "if (own.switches.get(thingItemKey(thing)) ?? shownByDefault) here.set(thing, given);",
-		replace: "if (shownByDefault && (own.switches.get(thingItemKey(thing)) ?? true)) here.set(thing, given);",
+		find: "(own.switches.get(thingItemKey(thing)) ?? shownByDefault))",
+		replace: "(shownByDefault && (own.switches.get(thingItemKey(thing)) ?? true)))",
 		tests: ["test/things/rules.test.ts", "test/things/making-rules.test.ts"],
 	},
 	{
 		rule: "things-decisions 235: only a hiding switch quiets its kind",
 		file: "src/things/rules.ts",
-		find: "if (own.switches.get(thingItemKey(thing)) === false && kinds.overrides(given.kind)) quiet.add(given.kind);",
-		replace: "if (own.switches.has(thingItemKey(thing)) && kinds.overrides(given.kind)) quiet.add(given.kind);",
+		find: "if (own.switches.get(thingItemKey(thing)) !== false || !kinds.overrides(given.kind)) continue;",
+		replace: "if (!own.switches.has(thingItemKey(thing)) || !kinds.overrides(given.kind)) continue;",
 		tests: ["test/things/rules.test.ts"],
 	},
 	{
 		rule: "things-decisions 235: only an override kind goes quiet",
 		file: "src/things/rules.ts",
-		find: "if (own.switches.get(thingItemKey(thing)) === false && kinds.overrides(given.kind)) quiet.add(given.kind);",
-		replace: "if (own.switches.get(thingItemKey(thing)) === false) quiet.add(given.kind);",
+		find: "if (own.switches.get(thingItemKey(thing)) !== false || !kinds.overrides(given.kind)) continue;",
+		replace: "if (own.switches.get(thingItemKey(thing)) !== false) continue;",
 		tests: ["test/things/rules.test.ts"],
 	},
 	{
@@ -3516,6 +3528,36 @@ const ARCHIVE: readonly Mutation[] = [
 	},
 ];
 
+/** The agents' `move` and `preview-move` tools (`move-tool.ts`, `parent-move.ts`). */
+const MOVE_TOOL = "plugins/harness/test/move-tool.test.ts";
+
+const MOVE: readonly Mutation[] = [
+	{
+		rule: "move needs Move in `to`",
+		file: "plugins/harness/move-tool.ts",
+		find: "\tif (move === undefined) {\n",
+		replace: "\tif (move === null) {\n",
+		tests: [MOVE_TOOL],
+		fails: "no Move in `to` refused",
+	},
+	{
+		rule: "move needs Move where the thing lives",
+		file: "plugins/harness/move-tool.ts",
+		find: '\tawait moveAt(from, thing, "move", ctx);\n',
+		replace: "",
+		tests: [MOVE_TOOL],
+	},
+	{
+		rule: "move and preview-move read the move's report under its own check",
+		file: "plugins/harness/move-tool.ts",
+		find: "\tconst preview = await ctx.get(MovePreview, { parent: parent.parent, workspace, to });\n\treturn { ...parent, report: taken(preview.report.value) };",
+		replace:
+			"\treturn { ...parent, report: taken({ things: [], unseenThings: 0, parties: [], unseenParties: 0, groupUses: { roles: 0, invites: 0 }, choices: [], archivedLeftOut: false }) };",
+		tests: [MOVE_TOOL],
+		fails: "the document at From is lost",
+	},
+];
+
 /** `RolePlaces` with `activity`: each row's made, touched and attention, live (`role-places.ts`). */
 const ROLE_PLACES_ACTIVITY: readonly Mutation[] = [
 	{
@@ -4049,6 +4091,7 @@ const KEPT: readonly Mutation[] = [
 		find: "sameValue(own[entry.key], entry.raw)",
 		replace: "true",
 		tests: [KEEP_FROM_FILE],
+		fails: "the withdrawal",
 	},
 	{
 		rule: "a state that no longer lets an entry win takes it out of the prepared set at once",
@@ -4056,6 +4099,7 @@ const KEPT: readonly Mutation[] = [
 		find: "if (winning.length < now.length) prepared.set(winning.length === 0 ? NONE : { entries: winning });",
 		replace: "",
 		tests: [KEEP_FROM_FILE],
+		fails: "the downgrade's withdrawal",
 	},
 	{
 		rule: "a newer wake cancels a running pass",
@@ -4063,7 +4107,10 @@ const KEPT: readonly Mutation[] = [
 		find: 'if (running !== undefined && !sameWake(running.wake, value)) running.cancel(new Error("superseded"));',
 		replace: "",
 		tests: [KEEP_FROM_FILE],
+		fails: '{"newestPrepared":false}',
 	},
+	// No `fails`: its mutant cancels the setup's first pass, so each case's setup (`beforeEach`, where no wait is
+	// kept) times out before any case of its own runs.
 	{
 		rule: "the same wake never cancels its own pass",
 		file: "src/things/keep-from-file.ts",
@@ -4077,6 +4124,7 @@ const KEPT: readonly Mutation[] = [
 		find: "if (!(cancelled(context) && !cancelled(ctx))) throw error;",
 		replace: "throw error;",
 		tests: [KEEP_FROM_FILE],
+		fails: "no routine failed",
 	},
 	{
 		rule: "a preparation a newer state overtook is never published",
@@ -4084,13 +4132,15 @@ const KEPT: readonly Mutation[] = [
 		find: "if (cancelled(context) || !config.current(s.generation)) return;",
 		replace: "",
 		tests: [KEEP_FROM_FILE],
+		fails: "the stale preparation was never published",
 	},
 	{
 		rule: "`applied` is pruned with each preparation",
 		file: "src/things/keep-from-file.ts",
-		find: "if (pruned !== applied.value) applied.set(pruned);",
+		find: "if (carried !== applied.value) applied.set(carried);",
 		replace: "",
 		tests: [KEEP_FROM_FILE],
+		fails: "a changed entry waits for its update",
 	},
 	{
 		rule: "an inherited key is no entry of a stronger layer",
@@ -4098,6 +4148,7 @@ const KEPT: readonly Mutation[] = [
 		find: "if (own !== undefined && Object.hasOwn(own, entry.key)) return false;",
 		replace: "if (own !== undefined && entry.key in own) return false;",
 		tests: [KEEP_FROM_FILE],
+		fails: "never withdrawn",
 	},
 	{
 		rule: "a stronger layer turning unreadable withdraws a weaker entry",
@@ -4105,6 +4156,7 @@ const KEPT: readonly Mutation[] = [
 		find: '\t\tif (s.layers[layer].kind === "unreadable") return false;\n',
 		replace: "",
 		tests: [KEEP_FROM_FILE],
+		fails: "withdrawn while uncertain",
 	},
 	{
 		rule: "a kind that left meanwhile makes its entry wait",
@@ -4112,6 +4164,7 @@ const KEPT: readonly Mutation[] = [
 		find: "if (!kinds.value.has(entry.thingKind))",
 		replace: "if (false)",
 		tests: [KEEP_FROM_FILE],
+		fails: "a kind not registered waits",
 	},
 	{
 		rule: "a restore's refusal mid-pass holds the rest",
@@ -4119,6 +4172,7 @@ const KEPT: readonly Mutation[] = [
 		find: "if (isRestoreRefusal(error)) {",
 		replace: "if (false) {",
 		tests: [KEEP_FROM_FILE],
+		fails: "held from the refused write on",
 	},
 	{
 		rule: "an unreadable stronger layer holds a key",
@@ -4126,6 +4180,7 @@ const KEPT: readonly Mutation[] = [
 		find: '\t\tif (s.layers[layer].kind === "unreadable") {',
 		replace: "\t\tif (false) {",
 		tests: [KEEP_FROM_FILE],
+		fails: "held under the unreadable admin layer",
 	},
 	{
 		rule: "no removal while a layer is unreadable",
@@ -4133,13 +4188,15 @@ const KEPT: readonly Mutation[] = [
 		find: "\t\tif (unreadable === undefined) verdicts.push",
 		replace: "\t\tif (true) verdicts.push",
 		tests: [KEEP_FROM_FILE],
+		fails: "not removed",
 	},
 	{
 		rule: "a key's thing of another kind goes only when nothing is uncertain",
 		file: "src/things/keep-from-file.ts",
-		find: "unreadable === undefined ? ofKey.filter((other) => other !== thing) : []",
-		replace: "ofKey.filter((other) => other !== thing)",
+		find: "const others = unreadable === undefined ? othersOfKey : [];",
+		replace: "const others = othersOfKey;",
 		tests: [KEEP_FROM_FILE],
+		fails: "an unreadable layer is no proof of removal",
 	},
 	{
 		rule: "a live thing's entry goes through its kind's update",
@@ -4147,6 +4204,7 @@ const KEPT: readonly Mutation[] = [
 		find: "if (verdict.live && entry.update !== undefined) await entry.update(verdict.thing, generation, context);",
 		replace: "",
 		tests: [KEEP_FROM_FILE],
+		fails: "https://b.example/mcp",
 	},
 	{
 		rule: "an unchanged preparation keeps its declaration object",
@@ -4154,13 +4212,55 @@ const KEPT: readonly Mutation[] = [
 		find: "if (earlier !== undefined && samePreparation(earlier, entry, raw)) {",
 		replace: "if (earlier !== undefined && false) {",
 		tests: [KEEP_FROM_FILE],
+		fails: "the same object",
 	},
 	{
-		rule: "settled only for the very preparation applied",
+		rule: "a withdrawn or changed entry's applied record isn't carried over",
 		file: "src/things/keep-from-file.ts",
-		find: "sameValue(done.prepared, entry.declaration.prepared)",
-		replace: "true",
+		find: "if (entry !== undefined && inForce.has(entry) && live.has(thing)) kept.push([thing, done]);",
+		replace: "if (entry !== undefined && live.has(thing)) kept.push([thing, done]);",
 		tests: [KEEP_FROM_FILE],
+		fails: "a changed entry waits for its update",
+	},
+	{
+		rule: "a thing removed meanwhile isn't settled by its earlier record",
+		file: "src/things/keep-from-file.ts",
+		find: "if (entry !== undefined && inForce.has(entry) && live.has(thing)) kept.push([thing, done]);",
+		replace: "if (entry !== undefined && inForce.has(entry)) kept.push([thing, done]);",
+		tests: [KEEP_FROM_FILE],
+		fails: "a removed thing waits for its make",
+	},
+	{
+		rule: "a failed or waiting keep loses its applied record",
+		file: "src/things/keep-from-file.ts",
+		find: "\t\tif (done === null) delete next[thing];\n\t\telse next[thing] = done;",
+		replace: "\t\tif (done !== null) next[thing] = done;",
+		tests: [KEEP_FROM_FILE],
+		fails: "failed update remained settled",
+	},
+	{
+		rule: "an unchanged pass sets no applied record",
+		file: "src/things/keep-from-file.ts",
+		find: "if ((done === null) === (applied[thing] === undefined)) continue;",
+		replace: "if (done === null && applied[thing] === undefined) continue;",
+		tests: [KEEP_FROM_FILE],
+		fails: "no new applied publication on an unrelated edit",
+	},
+	{
+		rule: "a held thing of another kind is named in the key's record",
+		file: "src/things/keep-from-file.ts",
+		find: "heldOthers: unreadable !== undefined && othersOfKey.length > 0 ? unreadable : undefined,",
+		replace: "heldOthers: undefined,",
+		tests: [KEEP_FROM_FILE],
+		fails: "kept; its thing of another kind kept as it was",
+	},
+	{
+		rule: "a thing that moved is removed where it lives now",
+		file: "src/things/things-object.ts",
+		find: "\t\t\t\t\t\tplace = now;\n",
+		replace: "\t\t\t\t\t\tthrow error;\n",
+		tests: [KEPT_TEST],
+		fails: "removed where it lives now",
 	},
 	{
 		rule: "a failure that isn't a refusal is reported",
@@ -4168,6 +4268,7 @@ const KEPT: readonly Mutation[] = [
 		find: "if (reason === undefined) reportError(",
 		replace: "if (reason === null) reportError(",
 		tests: [KEEP_FROM_FILE],
+		fails: "the failure is in the server's log",
 	},
 ];
 
@@ -7028,8 +7129,8 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "ERNDL-1346 s4: the store installs the owners anew when an owner registers, goes or changes",
 		file: "src/things/store.ts",
-		find: "\t\tself.on(interfaces, () => {\n\t\t\tinstallKinds();\n\t\t});\n",
-		replace: "",
+		find: "\t\tself.on(interfaces, () => void installKinds());",
+		replace: "\t\tself.on(interfaces, () => {});",
 		tests: ["test/things/thing-as.test.ts"],
 	},
 	{
@@ -7227,8 +7328,8 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "a write's check reads an uninstalled kind's recorded ticks through its step",
 		file: "src/things/checks.ts",
-		find: "const kinds = now.kinds((kind) => reads.forms.get({ kind })?.ticks);",
-		replace: "const kinds = now.kinds(() => undefined);",
+		find: "(this.#s.interfaces())(policy)((kind) => reads.forms.get({ kind })?.ticks);",
+		replace: "(this.#s.interfaces())(policy)(() => undefined);",
 		tests: ["test/things/admission.test.ts"],
 		fails: "no mark test",
 	},
@@ -7580,8 +7681,8 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "a thing from above's Edit where it lives keeps its element while the face's lines settle",
 		file: "plugins/things/thing-settings.tsx",
-		find: "<EditWhereItLives from={row.from} thing={row.thing} />",
-		replace: "<EditWhereItLives from={row.from} key={String(hide === undefined)} thing={row.thing} />",
+		find: "\t\t\t<EditWhereItLives\n\t\t\t\tfrom={row.from}\n",
+		replace: "\t\t\t<EditWhereItLives\n\t\t\t\tkey={String(hide === undefined)}\n\t\t\t\tfrom={row.from}\n",
 		tests: ["plugins/coding/test/back-stack.stand-ins.test.tsx"],
 		fails: "the link's click landed",
 	},
@@ -7829,6 +7930,7 @@ const MUTATIONS: readonly Mutation[] = [
 	...RENAME,
 	...REMOVE,
 	...ARCHIVE,
+	...MOVE,
 	...ROLE_PLACES_ACTIVITY,
 	...KEPT,
 	...PEOPLE,
@@ -8116,7 +8218,7 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "policy: an unreadable layer governs the kinds an interface's entry could",
 		file: "src/things/policy-compile.ts",
-		find: 'if (ownApplies || facts.implements !== "") for',
+		find: "if (ownApplies || viaInterface) for",
 		replace: "if (ownApplies) for",
 		tests: [POLICY_COMPILE],
 		fails: "a kind bound only through its interface is blocked",
@@ -8143,6 +8245,22 @@ const MUTATIONS: readonly Mutation[] = [
 		find: "\t\t\t...(runs === undefined ? {} : { runsState: SET, runs }),\n",
 		replace: "",
 		tests: [MAKE_POLICY],
+	},
+	{
+		rule: "policy: an entry on an interface its owner lets no policy restrict is reported not applied",
+		file: "src/things/policy-store.ts",
+		find: "\t\t\t\t: unrestrictable.has(name)\n",
+		replace: "\t\t\t\t: false\n",
+		tests: ["test/things/policy-store.test.ts"],
+		fails: "an entry on an unrestrictable interface reported not applied",
+	},
+	{
+		rule: "policy: an entry on an interface policy can't restrict binds none of its kinds",
+		file: "src/things/policy-compile.ts",
+		find: "const bound = viaInterface ? shared : NO_ENTRIES;",
+		replace: "const bound = shared;",
+		tests: [POLICY_COMPILE],
+		fails: "an entry on an unrestrictable interface isn't applied",
 	},
 	{
 		rule: "policy: a kind's merged policy keeps its object while it says the same",
@@ -8207,6 +8325,30 @@ const MUTATIONS: readonly Mutation[] = [
 		replace: "\treturn undefined;\n",
 		tests: [POLICY],
 		fails: "a frozen field's change is refused",
+	},
+	{
+		rule: "policy: a thing a locked switch keeps refuses its removal",
+		file: "src/things/store.ts",
+		find: 'const held = keptRefusal(policy.now!, args.thing, "thing");',
+		replace: "const held = undefined;",
+		tests: ["plugins/radius/test/mcp-sync.test.ts"],
+		fails: "its removal refused",
+	},
+	{
+		rule: "policy: a caller's archive of a workspace holding a thing a locked switch keeps is refused",
+		file: "src/things/store.ts",
+		find: "const kept = permission === undefined ? NOTHING_KEPT : await keptInside(tx, args.workspace);",
+		replace: "const kept = NOTHING_KEPT;",
+		tests: ["plugins/radius/test/mcp-sync.test.ts"],
+		fails: "its workspace's archive refused",
+	},
+	{
+		rule: "policy: a caller's removal of a workspace holding a thing a locked switch keeps is refused",
+		file: "src/things/store.ts",
+		find: "const kept = permission === undefined ? NOTHING_KEPT : await keptInside(tx, workspace);",
+		replace: "const kept = NOTHING_KEPT;",
+		tests: ["plugins/radius/test/mcp-sync.test.ts"],
+		fails: "its workspace's removal refused",
 	},
 	{
 		rule: "policy: a requested lock protects its kept thing while the field is frozen",
@@ -8346,12 +8488,433 @@ const MUTATIONS: readonly Mutation[] = [
 		fails: "only the role places asking for the refused kind",
 	},
 	{
+		rule: "Requests refuse the second of two racing answers",
+		file: "src/things/request-store.ts",
+		find: '\t\tif (row.outcome !== null)\n\t\t\tthrow invalid("args", "This request is already settled.", { message: messages.message("requestSettled") });\n',
+		replace: "",
+		tests: ["test/things/request-answer.test.ts"],
+		fails: 'assert.ok(lost.status === "rejected")',
+	},
+	{
+		rule: "A Make answer must match the requested kind or interface",
+		file: "src/things/request-store.ts",
+		find: "!this.#thingKinds.matches(thingTargetOf(row), kind)",
+		replace: "false",
+		tests: ["test/things/request-thing.test.ts"],
+		fails: "an exact kind request does not accept a sibling kind",
+	},
+	{
+		rule: "A Make answer rechecks the selected kind's live Make at commit",
+		file: "src/things/make.ts",
+		find: "return mayMake(makes, { name: request.kind });",
+		replace: "return true;",
+		tests: ["test/things/request-thing.test.ts"],
+		fails: "Missing expected rejection",
+	},
+	{
+		rule: "A Make answer past its deadline at commit makes nothing",
+		file: "src/things/request-store.ts",
+		find: `if (row.expiresAt <= epochNow()) throw expiredRequest();
+			this.#checkThingChoice(row, choice.kind);`,
+		replace: "this.#checkThingChoice(row, choice.kind);",
+		tests: ["test/things/request-thing.test.ts"],
+		fails: "a request past due at commit cannot make a thing",
+	},
+	{
+		rule: "Make requests keep the original target category after a reload",
+		file: "src/things/request-thing.ts",
+		find: 'if (target.category === "kind") {',
+		replace: 'if (target.category === "kind" && registered.has(target.kind)) {',
+		tests: ["test/things/request-thing.test.ts"],
+		fails: "the former concrete kind is gone",
+	},
+	{
+		rule: "A Make response hold requires current Make authority",
+		file: "src/things/request-objects.ts",
+		find: "eligible && handle?.mayRespondToRequest(row, person)",
+		replace: "eligible && (row.make !== undefined || handle?.mayRespondToRequest(row, person))",
+		tests: ["test/things/request-thing.test.ts"],
+		fails: "losing Make revokes the response tick",
+	},
+	{
+		rule: "Make declines recheck expiry at commit",
+		file: "src/things/request-store.ts",
+		find: `if (row.expiresAt <= epochNow()) throw expiredRequest();
+				if (!this.mayRespond(head, person)) throw requestNotGiven();`,
+		replace: "if (!this.mayRespond(head, person)) throw requestNotGiven();",
+		tests: ["test/things/request-thing.test.ts"],
+		fails: "decline past due at commit is refused",
+	},
+	{
+		rule: "Requests close on ancestor archive",
+		file: "src/things/store.ts",
+		find: "if (workspaces.length > 0) await requests.departing(tx, new Set(workspaces), []);",
+		replace: "if (workspaces.length > 0) await requests.departing(tx, new Set([args.workspace]), []);",
+		tests: ["test/things/request-lifecycle.test.ts"],
+		fails: "description: 'Ship now?'",
+	},
+	{
+		rule: "Requests look up departing places in one batch",
+		file: "src/things/request-store.ts",
+		find: `const at = query(Requests)
+				.where((r) => and(inArray(r.workspace, places), eq(r.closedAt, NO_TIME)))
+				.orderBy((r) => r.workspace, "asc");
+			for await (const { request } of tx.rows(this.#rows, at)) closings.set(request, "place-gone");`,
+		replace: `for (const workspace of places) {
+				const at = query(Requests).where((r) => and(eq(r.workspace, workspace), eq(r.closedAt, NO_TIME)));
+				for await (const { request } of tx.rows(this.#rows, at)) closings.set(request, "place-gone");
+			}`,
+		tests: ["test/things/plans.test.ts"],
+		fails: "archive: two Requests departure probes for the whole subtree",
+	},
+	{
+		rule: "Requests give custom rules a final decision at expiry",
+		file: "src/things/request-store.ts",
+		find: 'if (row.rule.kind === "custom") {',
+		replace: 'if (row.rule.kind !== "custom") {',
+		tests: ["test/things/request-lifecycle.test.ts"],
+		fails: "votes: 1",
+	},
+	{
+		rule: "Requests keep the original majority threshold after person removal",
+		file: "src/things/request-rules.ts",
+		find: "const needed = Math.floor((addressees.length + removed) / 2) + 1;",
+		replace: "const needed = Math.floor(addressees.length / 2) + 1;",
+		tests: ["test/things/request-lifecycle.test.ts"],
+		fails: "outcome: null",
+	},
+	{
+		rule: "Requests refuse removed people as askers",
+		file: "src/things/request-store.ts",
+		find: `		if (by.kind === "person" && reads.c.persons.get({ person: by.person }) === undefined)
+			throw invalid("args", \`things: the asker \${by.person} is no longer a person here\`, {
+				message: messages.message("requestAskerUnavailable"),
+			});
+`,
+		replace: "",
+		tests: ["test/things/request-raise.test.ts"],
+		fails: "Missing expected rejection",
+	},
+	{
+		rule: "The actionable Inbox only includes eligible people who have not replied",
+		file: "src/things/request-store.ts",
+		find: "if (!member.eligible || member.reply !== null) return undefined;",
+		replace: "if (!member.eligible) return undefined;",
+		tests: ["test/things/request-inbox.test.ts"],
+		fails: "only the unanswered eligible row is actionable",
+	},
+	{
+		rule: "Role asks cannot target a workspace off the asking session's path",
+		file: "src/things/request-role.ts",
+		find: "\t\t!session.pathText.startsWith(target.pathText) ||\n",
+		replace: "",
+		tests: ["test/things/request-role.test.ts"],
+		fails: "off-path role raise is refused",
+	},
+	{
+		rule: "Role asks coalesce only while pending",
+		file: "src/things/request-store.ts",
+		find: "(type === AskRole ? keyed.where((r) => eq(r.closedAt, NO_TIME)) : keyed).orderBy(",
+		replace: "keyed.orderBy(",
+		tests: ["test/things/request-role.test.ts"],
+		fails: "a decline does not pin the key forever",
+	},
+	{
+		rule: "A new role ask replaces an expired pending one",
+		file: "src/things/request-store.ts",
+		find: "if (existing.expiresAt <= at) {",
+		replace: "if (existing.expiresAt < at) {",
+		tests: ["test/things/request-role.test.ts"],
+		fails: "an expired ask does not capture another raise",
+	},
+	{
+		rule: "A role outcome hides the grant from an addressee without Share where it was given",
+		file: "src/things/request-store.ts",
+		find: 'if (row.type === AskRole.name && row.outcome?.kind === "resolved") {',
+		replace: 'if (row.type === AskRole.name && row.outcome?.kind === "resolved" && false) {',
+		tests: ["test/things/request-role.test.ts"],
+		fails: "hide the grant without Share",
+	},
+	{
+		rule: "Role approval requires Share at the chosen ancestor",
+		file: "src/things/request-store.ts",
+		find: "if (!share.allowed(asks)) throw share.refusal();",
+		replace: "",
+		tests: ["test/things/request-role.test.ts"],
+		fails: "answer without Share at the chosen ancestor is refused",
+	},
+	{
+		rule: "Role approval rechecks the deadline at commit",
+		file: "src/things/request-store.ts",
+		find: `if (row.expiresAt <= epochNow()) throw expiredRequest();
+				if (grant === undefined) return;`,
+		replace: "if (grant === undefined) return;",
+		tests: ["test/things/request-role.test.ts"],
+		fails: "an answer expiring at commit is refused",
+	},
+	{
+		rule: "A registered request type must opt in to worker raises",
+		file: "src/things/request-store.ts",
+		find: "if (this.#declaration(ask.type)?.workerRaise !== true) throw unavailableType();",
+		replace: "",
+		tests: ["test/things/request-session.test.ts"],
+		fails: "Missing expected rejection",
+	},
+	{
+		rule: "Worker raises require Participant at an explicit ordinary target",
+		file: "src/things/store.ts",
+		find: 'return target !== "none" && reaches(target, participant);',
+		replace: "return true;",
+		tests: ["test/things/request-session.test.ts"],
+		fails: "Missing expected rejection",
+	},
+	{
+		rule: "Only Question raises schedule conversation delivery",
+		file: "src/things/request-store.ts",
+		find: "ask.type === Question.name ? origin : undefined,",
+		replace: "origin,",
+		tests: ["test/things/request-session.test.ts"],
+		fails: "non-Question raises have no conversation destination",
+	},
+	{
+		rule: "A worker cannot narrow the Role request electorate",
+		file: "src/things/request-store.ts",
+		find: 'if (ask.to !== undefined) throw invalid("args", "A role request must use the workspace\'s Admins.");',
+		replace: "",
+		tests: ["test/things/request-role.test.ts"],
+		fails: "a role request cannot override its Admin recipients",
+	},
+	{
+		rule: "Version 1 worker raises adapt to Question",
+		file: "src/things/request-objects.ts",
+		find: "accepts: { 1: { methods: { raise: { args: (ask) => ({ ...ask, type: Question.name }) } } } },",
+		replace: 'accepts: { 1: { methods: { raise: { args: (ask) => ({ ...ask, type: "unknown" }) } } } },',
+		tests: ["test/things/request-worker-compat.test.ts"],
+		fails: "The request type is unavailable.",
+	},
+	{
+		rule: "An exact replay retrieves the settled Role request instead of looking for a pending one",
+		file: "src/things/request-store.ts",
+		find: "if (match !== undefined) {\n\t\t\t\tconst { request, status } = await this.readSession(tx, session, match.request);",
+		replace:
+			"if (false && match !== undefined) {\n\t\t\t\tconst { request, status } = await this.readSession(tx, session, match.request);",
+		tests: ["test/things/request-role.test.ts"],
+		fails: "an exact Role retry returns the prior decline instead of joining the replacement",
+	},
+	{
+		rule: "Purging a Role request removes its invocation receipts",
+		file: "src/things/request-store.ts",
+		find: "if (row.type === AskRole.name) tx.deleteWhere(this.#roleInvocations, (r) => eq(r.request, row.request));",
+		replace: "",
+		tests: ["test/things/request-role.test.ts"],
+		fails: "purge leaves no Role retry links",
+	},
+	{
+		rule: "A worker may only hold its own session request history",
+		file: "src/things/request-objects.ts",
+		find: 'session !== NO_WORKSPACE && principal.kind === "worker" && principal.session === session',
+		replace: 'session !== NO_WORKSPACE && principal.kind === "worker"',
+		tests: ["test/things/request-session.test.ts"],
+		fails: "a worker cannot hold another session",
+	},
+	{
+		rule: "A session request page searches only the asking session",
+		file: "src/things/request-store.ts",
+		find: "const scoped = query(Requests).where((r) => eq(r.session, session));",
+		replace: "const scoped = query(Requests);",
+		tests: ["test/things/request-session.test.ts"],
+		fails: "the page is scoped by asking session",
+	},
+	{
+		rule: "A request id raised by another session looks missing to its reader",
+		file: "src/things/request-store.ts",
+		find: 'if (row?.by.kind !== "agent" || row.by.session !== session) throw requestNotGiven();',
+		replace: 'if (row?.by.kind !== "agent") throw requestNotGiven();',
+		tests: ["test/things/request-session.test.ts"],
+		fails: "another session's request looks missing",
+	},
+	{
+		rule: "A worker may withdraw only its own session's Question",
+		file: "src/things/request-store.ts",
+		find: 'if (row?.by.kind !== "agent" || row.by.session !== session || row.type !== Question.name) throw requestNotGiven();',
+		replace: 'if (row?.by.kind !== "agent" || row.type !== Question.name) throw requestNotGiven();',
+		tests: ["test/things/request-session.test.ts"],
+		fails: "another session's request looks missing to withdraw",
+	},
+	{
+		rule: "A request delivery rechecks retention after the bridge comes back",
+		file: "src/things/request-delivery.ts",
+		find: `					// The bridge can be absent until after retention purged the request.
+					if (!(await store.available(args, once))) return;
+`,
+		replace: "",
+		tests: ["test/things/request-session.test.ts"],
+		fails: "only the request retained when the bridge returns may be sent",
+	},
+	{
+		rule: "The actionable Inbox cursor requires another eligible row",
+		file: "src/things/request-store.ts",
+		find: `			const item = await this.#actionable(tx, member, now);
+			if (item === undefined) continue;
+			if (rows.length === limit) return { rows, next: rows.at(-1)!.request };`,
+		replace: `			if (rows.length === limit) return { rows, next: rows.at(-1)!.request };
+			const item = await this.#actionable(tx, member, now);
+			if (item === undefined) continue;`,
+		tests: ["test/things/request-inbox.test.ts"],
+		fails: "the cursor needs another actionable row",
+	},
+	{
+		rule: "An open custom request needs its registered resolver to be actionable",
+		file: "src/things/request-type.ts",
+		find: '\t\t\tif (rule.kind === "custom") customRuleOf(value);\n',
+		replace: "",
+		tests: ["test/things/request-inbox.test.ts"],
+		fails: "the removed resolver excludes the old request from count",
+	},
+	{
+		rule: "Inbox count reads saved replies only when the form version needs migration",
+		file: "src/things/request-store.ts",
+		find: "\tif (row.version === type.version) return form;\n",
+		replace: "",
+		tests: ["test/things/request-inbox.test.ts"],
+		fails: "a current reply does not add recipient reads to count",
+	},
+	{
+		rule: "Inbox applies tally visibility to individual replies",
+		file: "src/things/request-store.ts",
+		find: "...(publicTally ? { answers } : {}),",
+		replace: "answers,",
+		tests: ["test/things/request-inbox.test.ts"],
+		fails: "individual replies are not yet visible",
+	},
+	{
+		rule: "Inbox conversation links require transcript read",
+		file: "src/things/request-objects.ts",
+		find: '\tif (askingSession !== undefined && !(await mayRead(askingSession))) return { ...view, asker: "Agent" };\n',
+		replace: "",
+		tests: ["test/things/request-inbox.test.ts"],
+		fails: "no conversation link without transcript read",
+	},
+	{
 		rule: "what everyone sees of the plugins is a signed-in person's alone",
 		file: "src/things/plugin-info-object.ts",
 		find: 'principal.kind === "person" ? PERSON : NOT_A_PERSON',
 		replace: "PERSON",
 		tests: ["test/things/plugin-info-object.test.ts"],
 		fails: "an agent refused",
+	},
+	{
+		rule: "a group's role counts for its members among the persons with a role",
+		file: "src/things/role-persons.ts",
+		find: " || inPlacedGroup(person))",
+		replace: ")",
+		tests: ["test/things/role-persons.test.ts"],
+		fails: "the group's member",
+	},
+	{
+		rule: "a none row gives no role among the persons with a role",
+		file: "src/things/role-persons.ts",
+		find: 'if (role === "none") continue;',
+		replace: "",
+		tests: ["test/things/role-persons.test.ts"],
+		fails: "no row for the group yet",
+	},
+	{
+		rule: "locked-seed-ignores-hides: a locked kind's seed comes down through quiet places and hides",
+		file: "src/things/rules.ts",
+		find: "if (kinds.lockedSeed(given.kind) === thing || (own.switches.get(thingItemKey(thing)) ?? shownByDefault))",
+		replace: "if (own.switches.get(thingItemKey(thing)) ?? shownByDefault)",
+		tests: ["test/things/rules.test.ts"],
+		fails: "the locked seed comes down where the place is quiet",
+	},
+	{
+		rule: "locked-others-blocked: another thing of a locked kind is not applied",
+		file: "src/things/policy.ts",
+		find: 'return thing === lock.entry.seed ? undefined : { reason: "locked", by: lock.entry.by };',
+		replace: "return undefined;",
+		tests: [POLICY],
+		fails: "another thing of a locked kind is not applied",
+	},
+	{
+		rule: "locked-not-in-makes: a caller's make of a locked kind is refused",
+		file: "src/things/policy.ts",
+		find: 'if (lock !== undefined) return { reason: "locked", by: lock.by };',
+		replace: "",
+		tests: [POLICY],
+		fails: "a caller's make of a locked kind is refused",
+	},
+	{
+		rule: "withheld-ticks: a kind whose lock is in force answers its table without the withheld ticks",
+		file: "src/things/lookup.ts",
+		find: "lockedTable(info.table, info.policy?.withholds ?? NO_WITHHELD)",
+		replace: "info.table",
+		tests: [POLICY_LOCKS],
+		fails: "in force: Write withheld",
+	},
+	{
+		rule: "lock-check-in-tx: a store write's commit check refuses a divergent write of a locked field",
+		file: "src/things/policy.ts",
+		find: "\t\tif (refused !== undefined) throw refused;\n",
+		replace: "",
+		tests: [POLICY_PUSH],
+		fails: "a divergent write refused",
+	},
+	{
+		rule: "gated-refuses-divergent: a requested lock freezes its fields before it is in force",
+		file: "src/things/policy.ts",
+		find: "const entry = now.gates.get(kind) ?? now.locked.get(kind);\n\tif (entry === undefined || thing !== entry.seed) return undefined;",
+		replace:
+			"const entry = now.locked.get(kind);\n\tif (entry === undefined || thing !== entry.seed) return undefined;",
+		tests: [POLICY],
+		fails: "a frozen field's change is refused",
+	},
+	{
+		rule: "verify-after-apply: a lock comes in force only on a read holding its bound values",
+		file: "src/things/policy-locks.ts",
+		find: 'if (locked.kind === "value" && (read === undefined || !sameValue(read, locked.value)))',
+		replace: "if (false)",
+		tests: [POLICY_LOCKS],
+		fails: "a read not holding the bound value fails the lock",
+	},
+	{
+		rule: "record-cleared-before-apply: a field's record is cleared before its push",
+		file: "src/things/policy-push.ts",
+		find: "\t\t\tawait store.clearPushed({ kind: this.#kind, fields: [...s.due.keys()] }, ctx);\n",
+		replace: "",
+		tests: [POLICY_PUSH],
+		fails: "the record is cleared before the push",
+	},
+	{
+		rule: "push-on-change: an unlocked field is pushed only when the file's value differs from its record",
+		file: "src/things/policy-push.ts",
+		find: "} else if (!input.recorded) s.due.set(field, { file: input.value, stored });",
+		replace: "} else s.due.set(field, { file: input.value, stored });",
+		tests: [POLICY_PUSH],
+		fails: "only the field that changed",
+	},
+	{
+		rule: "removal-from-inputs: a field the files named before is removed though it has no record yet",
+		file: "src/things/policy-records.ts",
+		find: "for (const [kind, fields] of this.#named) for (const field of fields) note(kind, field);",
+		replace: "",
+		tests: [POLICY_PUSH],
+		fails: "only the field named again is pushed again",
+	},
+	{
+		rule: "registration-fence: a bind or settle for an older lock request changes nothing",
+		file: "src/things/policy-locks.ts",
+		find: "return request?.serial === serial ? request : undefined;",
+		replace: "return request;",
+		tests: [POLICY_LOCKS],
+		fails: "an older request: fenced",
+	},
+	{
+		rule: "a link to share waits for the Pi's public origin",
+		file: "src/things/public-href.ts",
+		find: 'const origin = hold.kind === "ready" ? hold.held.data.origin : undefined;',
+		replace: 'const origin = hold.kind === "ready" ? hold.held.data.origin : null;',
+		tests: ["test/public-href.test.tsx"],
+		fails: "nothing before the public origin answered",
 	},
 ];
 

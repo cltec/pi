@@ -3578,6 +3578,14 @@ builds it.
      - **Stored:** `pi.things.things` version 2 adds `keptBy` (`""`: nobody), `keptLayer`, `keptFile` and index
        `by_keeper` (keeper, file, thing), no data step; `ThingsStore` 19, `Things` 8, the lists 3, `Locate` and its
        source 5.
+     - **The keeper's loop** (`keepThingsFrom`): every verdict of a pass (keep, hold, refuse, wait, off, remove) is
+       decided from one read of the file's state and the keeper's rows before anything is written, so a pass never
+       acts on half a file; a key no layer names is removed only when every layer was read whole or is absent. Its
+       declarations (what policy judges) are withdrawn per id the moment a state no longer lets that entry win as
+       prepared, never per file, so an unrelated edit withdraws nothing; only a pass's new preparation brings one back.
+       The make commits the value the keeper prepared (placed once). A pass wakes on the file's generation, its kinds'
+       registrations (a hot reload's too), a restore's end, device policy's part for its kinds, and the keeper's own
+       dependencies.
 
 ## Device policy's restrictions in the things layer (ERNDL-1845, 2026-12-16)
 
@@ -3592,14 +3600,20 @@ builds it.
        (`Gives`, `answerOf`, a make's requirement, the agents' answers) gets nothing; `placedOf` still locates it.
        `listedThingAnswer` differs from `thingAnswer` only for a kind no plugin registers (kept listed as unavailable).
      - **Existing things blocked by `make`:** yes, for restrictable kinds. An interface's entry binds every kind
-       implementing it (a third party's kind can't escape it by declaring no `restrict`); a seeded kind is never
-       restricted (This device implements the machines' interface and exists whatever the policy).
+       implementing it (a third party's kind can't escape it by declaring no `restrict`) when the interface's owner
+       lets policy restrict it (`thingInterface`'s `restrict`: model providers and machines, not key vaults); a seeded
+       kind is never restricted (This device implements the machines' interface and exists whatever the policy).
+       Whether an interface may be restricted is read from its owner's registration, as the set of interfaces policy
+       may not restrict, not from each implementing kind's facts: an interface whose owner isn't registered (its plugin
+       reloading or off) binds meanwhile (fail closed, as a kind no plugin registers is held back), and an entry on an
+       unrestrictable interface is reported not applied whatever implements it.
      - **What a thing runs is a fact of its row, with a durable mark** (`runsState`, `runs`, `runsMark`): the owner marks
        before it writes and settles from its committed value after; the thing is closed for everyone from the mark's
        commit to the settle's. A second mark replaces a leftover one, so the row never reopens; a settle of an older
        token is dropped. Older rows start unjudged and a pass through the kind's `recover` hook settles them.
      - **Fail closed:** a restricting layer that can't be read with nothing held blocks every kind a restriction could
-       govern; an entry that can't be applied blocks its kind; no installed policy refuses `unavailable`.
+       govern (restrictable, or of any interface but an unrestrictable one: a key vault stays open); an entry that can't be
+       applied blocks its kind; no installed policy refuses `unavailable`.
      - **Stored:** `pi.things.things` version 3 adds `runsState` (unjudged by default), `runs`, `runsMark` and indexes
        `pending_runs` (state, kind, archived, thing) and `by_kind`, no data step; `ThingsStore` 20, `Things` 9, the
        lists 4 (a row's `blocked`), `Locate` and its source 6, `ThingKindsView` 2 (`policies`), `ThingKinds` and
@@ -3607,3 +3621,37 @@ builds it.
      - **Cost:** a row's judgement is memoized per row, snapshot and registration (a lock's part, two map reads, on
        every call); a policy change re-judges the changed kinds' and things' rows by key, nothing else; an unchanged
        kind keeps its merged policy's object across installs, so listeners compare slices by identity.
+
+## A seeded kind's values and locks from the config files (ERNDL-1844, 2026-12-16)
+
+272. DECIDED (Mario, 2026-12-15, the configuration and policy design's answers "all as recommended", on [ERNDL-1844
+     Policy: values and locks](https://linear.app/earendil/issue/ERNDL-1844); target §4 "Device policy: a seeded kind's
+     values and locks"): **a seeded kind's thing takes values from `pi.json`, pushed per field when the file's field
+     changes, and a layer may lock them: a check at every store write's commit, the seed gated until the store reads
+     the locked values.**
+     - **Problem:** seeded switches and defaults lived only in the store: a Nix user couldn't declare "bash off", an
+       admin couldn't fix the `mcp.json` switches off, and a project's Override here turned bash back on.
+     - **Pushed on change, per field** (not once, not per entry): a person's later change stands until that field
+       changes in the file. The record (`PolicyPushed`) keeps the file value last pushed, so a field is pushed again
+       only when the file's differs; a record names what was pushed (B pushed, file now A: pushed again). It is cleared
+       before `apply` (a crash in between pushes again: the one at-least-once window) and written on `apply`'s answer
+       alone, never read back. Fields no layer names any more lose their records at the install that drops them; no
+       generation is stored (the config reader counts per process), a removal boundary lives in memory.
+     - **A lock is a value check at the commit** (`checkLocks` in each value field's store write, server code's
+       included), binding only the seeded thing: a write leaving the field as it is or writing the locked value passes.
+       It holds the same while the lock is requested (`gates`) and in force (`locked`), so nothing divergent lands
+       between a push's read and its settle. Not a check in `apply` alone: any writer (a page, an agent, another
+       plugin's server code) goes through the store.
+     - **The locked value is the stored form, bound before the push** (coding tools store `["write", "bash"]` for the
+       file's `["bash", "write"]`): every locked field frozen from the request until the pusher binds its converted
+       value; verified by a read, never inferred from a record or an earlier state. A whole-switch lock (a kind whose
+       lock withholds ticks) freezes every field, also those the file doesn't set.
+     - **A lock that can't apply:** the Pi's own is released (the person's file, their problem to fix); device policy's
+       or the organization's holds the seed closed (failing open would break the admin's intent). The deadline (a
+       minute from the request, the client's wait) belongs to the request, not to a wait, so a hanging push can't keep
+       a gate.
+     - **While locked:** the seed comes down everywhere (no hide, no quiet place keeps it out), other things of the
+       kind give no answer, hiding the seed is refused, the withheld ticks (`lock.withholds`, declared and checked at
+       registration) leave every rung's set while in force; server code keeps every tick.
+     - **Stored:** `pi.things.policy-pushed` version 1 (new: an older store opens with it empty, so its first start
+       pushes every entry once); `ThingsStore` 23 (its pushers' members).

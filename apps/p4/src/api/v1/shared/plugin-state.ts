@@ -50,14 +50,22 @@ export const BaseComparison = union([
 /** Whether an apply compared every base (see `BaseComparison`). */
 export type BaseComparison = Static<typeof BaseComparison>;
 
+/** A plugin source's key: the repository it names, without transport, account or what it asks for. */
+export type PluginSourceKey = Brand<string, "pi.plugin-source">;
+
+/** A plugin source's key (see the type). */
+export const PluginSourceKey = str<PluginSourceKey>();
+
 /**
- * What a targeted apply rolled out (an apply without one is Apply: every pending edit): the plugins a switch or a
- * `pi.json` change owed, the plugin sources a publication owed, the plugins of one row's "Check again".
+ * What a targeted apply rolled out (an apply without one is Apply: every pending edit), named by the change that
+ * started it: the plugins a switch or a `pi.json` change owes, the plugin sources a publication owes, the plugins of one
+ * row's "Check again". The rollout takes everything owed then, of either kind: a switch's rollout also ships the
+ * sources still owed, a publication's the plugins still owed, which its scope doesn't name.
  */
 export const ApplyScope = union([
 	obj({ kind: lit("switch"), plugins: arr(PluginName) }),
 	obj({ kind: lit("config"), plugins: arr(PluginName) }),
-	obj({ kind: lit("source"), sources: arr(str<PluginSourceKey>()) }),
+	obj({ kind: lit("source"), sources: arr(PluginSourceKey) }),
 	obj({ kind: lit("recheck"), plugins: arr(PluginName) }),
 ]);
 
@@ -150,6 +158,14 @@ export const PluginSwitch = union([
 export type PluginSwitch = Static<typeof PluginSwitch>;
 
 /**
+ * Whether `current` turns its plugin off: free or locked, and not on. A required plugin has none to turn, a row with
+ * nothing to switch (`null`: a refused or shadowed folder) none at all.
+ */
+export function switchedOff(current: PluginSwitch | null): boolean {
+	return current !== null && current.kind !== "required" && !current.on;
+}
+
+/**
  * What a shadowed folder is shadowed by: the Pi's own copy of its name as a row (its Chord name and root), or the more
  * specific copy's discovery problem (its path: a broken repository, nothing to link).
  */
@@ -160,6 +176,15 @@ export const ShadowedBy = union([
 
 /** What a shadowed folder is shadowed by (see `ShadowedBy`). */
 export type ShadowedBy = Static<typeof ShadowedBy>;
+
+/**
+ * Whether folder `plugin` (a Chord name), shadowed `by`, is shadowed by Chord's stack (the same Chord name in the more
+ * specific root: a row of that name, or a broken folder that is no row), not by a copy of its manifest's name in a
+ * folder of another name (the manifest's rule): the one reading of a `ShadowedBy`'s cause.
+ */
+export function shadowedInStack(plugin: PluginPath, by: ShadowedBy): boolean {
+	return by.kind === "problem" || by.plugin === plugin;
+}
 
 /**
  * The selection's verdict on a folder's files: chosen; shadowed by the Pi's own copy of its name (a copy in the shared
@@ -272,12 +297,6 @@ export type PluginOnOff = Static<typeof PluginOnOff>;
  * command, a scaffold's folder): a URL's or a path's bound.
  */
 export const SOURCE_TEXT_MAX = 4096;
-
-/** A plugin source's key: the repository it names, without transport, account or what it asks for. */
-export type PluginSourceKey = Brand<string, "pi.plugin-source">;
-
-/** A plugin source's key (see the type). */
-export const PluginSourceKey = str<PluginSourceKey>();
 
 /** What a plugin source resolved to: the exact thing installed (an npm version, a git commit, a folder). */
 export const Artifact = union([
@@ -399,3 +418,23 @@ export const ChangeAnswer = union([
 
 /** A change of what runs, answered (see `ChangeAnswer`). */
 export type ChangeAnswer = Static<typeof ChangeAnswer>;
+
+/** A plugin folder's row by its key: its Chord name and its root (two owner roots may share a Chord name). */
+export const PluginRowKey = obj({ plugin: PluginPath, root: str() });
+
+/** A row's key (see `PluginRowKey`). */
+export type PluginRowKey = Static<typeof PluginRowKey>;
+
+/**
+ * Check again on one plugin folder, answered: applied (a targeted apply of that folder and the folders claiming its
+ * name, its record's number), or refused, nothing built: the name moved to another folder since it was applied or
+ * moved while it was checked, two folders claim it, only a copy the Pi's own shadows holds it, or the folder is no
+ * longer listed. Each of those is a full Apply's.
+ */
+export const RecheckAnswer = union([
+	obj({ kind: lit("applied"), seq: int() }),
+	obj({ kind: lit("refused"), why: oneOf("moved", "ambiguous", "shadowed", "gone"), plugins: arr(PluginPath) }),
+]);
+
+/** Check again, answered (see `RecheckAnswer`). */
+export type RecheckAnswer = Static<typeof RecheckAnswer>;

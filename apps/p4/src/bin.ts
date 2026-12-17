@@ -11,7 +11,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { type Context, BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { type ConfigFileReport, configReportLines, type JsonValue, reportError } from "@earendil-works/p4/v1";
 import type { ApplyAnswer, ConfigCheck, LayerRead, PluginListAnswer, SwitchAnswer } from "@earendil-works/p4/v1/server";
 import { configSourceText } from "./api/v1/shared/config-layer.ts";
@@ -41,7 +41,7 @@ import {
 	UntrustedFolder,
 	undeclaredPort,
 } from "./files.ts";
-import { CHECKOUT, COMMAND, INSTALLED, PLUGINS, SUPERVISOR, version, WORKER } from "./install.ts";
+import { CHECKOUT, COMMAND, INSTALLED, PLUGINS, ROOT, SUPERVISOR, version, WORKER } from "./install.ts";
 import {
 	ASK_MS,
 	applyNotDone,
@@ -56,8 +56,10 @@ import {
 	serverSocket,
 	supervisorSocket,
 } from "./local-socket.ts";
-import { type CommandRun, pluginCheckCommand } from "./plugin-kit/commands.ts";
+import { type CommandRun, type NewCommandPi, pluginCheckCommand, pluginNewCommand } from "./plugin-kit/commands.ts";
 import { type PluginPolicy, PolicyRefused, pluginPolicyOf } from "./plugin-policy.ts";
+import { SourcesRefused } from "./plugin-sources/plugin-sources.ts";
+import { RequiredFailed, RequiredRefused } from "./required-plugins.ts";
 import { ListenFailed, type RunningServer, type ServerEnd, startServer } from "./server.ts";
 import { changeCommand, installCommand, rowsCommand, type SourcePi } from "./source-command.ts";
 import { watchStalls } from "./stall-watch.ts";
@@ -69,7 +71,7 @@ const USAGE = `Usage: p4 [command] [--pi <name> | --dir <path>] [--port <n>] [--
 
 A Pi (--pi <name>; without it the Pi named "default") keeps its files where this system puts each kind: its config
 (pi.json, plugins/), its data, its log and its cache. On macOS its config is in ~/.config/pi/server/<name>, the rest
-in ~/Library (Application Support/Pi/Pis/<name>, Logs/Pi/Pis/<name>, Caches/Pi/Pis/<name>); on Linux its config in
+in ~/Library (Application Support/Pi/pis/<name>, Logs/Pi/pis/<name>, Caches/Pi/pis/<name>); on Linux its config in
 pi/server/<name> of XDG_CONFIG_HOME, the rest in pi/pis/<name> of XDG_DATA_HOME, XDG_STATE_HOME and XDG_CACHE_HOME
 (by default ~/.config, ~/.local/share, ~/.local/state, ~/.cache). Every Pi also loads the plugins of plugins/ in the
 config's family folder (~/.config/pi on macOS, pi of XDG_CONFIG_HOME on Linux); of two with one name, its own. p4
@@ -90,6 +92,12 @@ Commands:
              show, their problems, and what each file's owner did with each entry. check reads everything again and
              waits for the owners' reports; exit 1 on a problem, an entry not applied or held, or an owner not heard.
              Without a running server: pi.json in full, the other files' sources and syntax
+  plugin new <folder> --name <name> --description <text> [--title <text>] [--p4 <release folder>]
+             Make a plugin repository in a new folder (outside every plugin root): a starter counter kind with a view
+             and its tests, plugin.json, README, CHANGELOG, the tsconfig and Biome config. With the Pi running it is
+             added as a plugin source and rolled out; else start the Pi, then p4 plugin install <folder>. --p4: depend
+             on a local release (npm run release:p4:local) instead of p4 from npm; exit 1 when it wasn't made, or its
+             install failed
   plugin check [<folder>] [--json]
              Check a plugin's repository (the working folder by default) as p4 would load it: one line per finding,
              or the findings as JSON; exit 1 on an error
@@ -126,6 +134,9 @@ Options:
   --json        For paths, list, plugin check, plugin list, plugin check-updates and plugin sources: print JSON
   --only        For plugin off|on: switch the named plugins alone, none that needs them or that they need
   --yes         For plugin install: install without asking
+  --name <name>, --description <text>, --title <text>, --p4 <folder>
+                For plugin new: the plugin's name (acme.reading-list), what it does, its title (default from the name),
+                a local release to depend on
   --from <path> For restore: a backup folder on this computer
   --radius      For restore: your Radius account
   --device <id> For restore: whose backup, when the folder holds several Pis'
@@ -214,6 +225,10 @@ type Flags = {
 	readonly device?: string;
 	readonly only?: boolean;
 	readonly yes?: boolean;
+	readonly name?: string;
+	readonly title?: string;
+	readonly description?: string;
+	readonly p4?: string;
 };
 
 const { values, positionals } = commandLine();
@@ -236,6 +251,10 @@ function commandLine() {
 				radius: { type: "boolean" },
 				device: { type: "string" },
 				yes: { type: "boolean" },
+				name: { type: "string" },
+				title: { type: "string" },
+				description: { type: "string" },
+				p4: { type: "string" },
 				version: { type: "boolean" },
 				help: { type: "boolean" },
 			},
@@ -265,6 +284,8 @@ async function run([command = "start", ...rest]: readonly string[], flags: Flags
 	if (flags.json === true && !["paths", "list", "plugin", "config"].includes(command)) usage();
 	if (flags.only === true && command !== "plugin") usage();
 	if (flags.yes === true && command !== "plugin") usage();
+	const newFlags = [flags.name, flags.title, flags.description, flags.p4].some((flag) => flag !== undefined);
+	if (newFlags && command !== "plugin") usage();
 	const restores = command === "restore";
 	const restoreFlags = flags.from !== undefined || flags.radius === true || flags.device !== undefined;
 	if ((restoreFlags && !restores) || (flags.from !== undefined && flags.radius === true)) usage();
@@ -416,7 +437,8 @@ async function startedServer(
 	supervised: boolean,
 	end: (code: number) => void,
 ): Promise<RunningServer> {
-	const dirs = await openPiDirs(resolved);
+	// Its plugin roots aren't checked here: the start checks those its device policy loads (`startServer`).
+	const dirs = await openPiDirs(resolved, []);
 	const config = await openConfig(await configPlaces(dirs.config), context);
 	let listenOn: { readonly port: number; readonly keep: boolean };
 	let policy: PluginPolicy;
@@ -447,7 +469,14 @@ async function startedServer(
 			supervised,
 			failedStarts: failedStarts(),
 			modelCatalogOrigin: configuredCatalog(),
-			onError: (error) => reportError(`p4: ${error.kind}`, error.error, context),
+			onError: (error) =>
+				error.kind === "plugin_failed"
+					? reportError(
+							`p4: plugin_failed: ${error.plugin ?? error.path} on the ${error.host === "web" ? "page" : "server"}`,
+							error.lines.join("\n"),
+							context,
+						)
+					: reportError(`p4: ${error.kind}`, error.error, context),
 		},
 		context,
 	);
@@ -459,7 +488,9 @@ async function startedServer(
  */
 async function refused(error: unknown): Promise<never> {
 	const failure = startFailureOf(error);
-	if (failure.code === "other") reportError("p4: the server failed to start", error, context);
+	// What a required plugin threw is the log's alone: its problems name it without.
+	if (failure.code === "other" || error instanceof RequiredFailed)
+		reportError("p4: the server failed to start", error, context);
 	for (const line of startFailureLines(failure)) console.error(`p4: ${line}`);
 	const send = process.send?.bind(process);
 	if (send !== undefined)
@@ -467,7 +498,10 @@ async function refused(error: unknown): Promise<never> {
 	process.exit(1);
 }
 
-/** The start failure `error` is: the config's, the device policy's or the port's refusal, or another (its error to the log). */
+/**
+ * The start failure `error` is: the config's, the device policy's, the port's or the required plugins' refusal, or
+ * another (its error to the log).
+ */
 function startFailureOf(error: unknown): StartFailure {
 	if (error instanceof ConfigRefused) {
 		return {
@@ -497,6 +531,11 @@ function startFailureOf(error: unknown): StartFailure {
 	if (error instanceof UntrustedFolder)
 		return { code: "config", problems: [{ path: error.path, text: error.reason }] };
 	if (error instanceof ListenFailed) return { code: "port", problems: [{ text: error.message }] };
+	// A device policy source the start couldn't install, with no earlier copy of the device policy's to serve.
+	if (error instanceof SourcesRefused) return { code: "sources", problems: error.problems.map((text) => ({ text })) };
+	// A required plugin missing, refused or denied, or one that failed to start: by name, what it threw in the log.
+	if (error instanceof RequiredRefused || error instanceof RequiredFailed)
+		return { code: "plugins", problems: error.problems.map((text) => ({ text })) };
 	return { code: "other", problems: [{ text: "the server failed to start; see the log" }] };
 }
 
@@ -549,6 +588,13 @@ function exitCodeOf(end: ServerEnd): number {
 async function start(resolved: PiDirs, port: number | undefined): Promise<void> {
 	const { dataDir, running } = await startedOn(resolved, port);
 	console.log(`p4 on ${dataDir}, port ${running.port}${await opening(dataDir)}`);
+	failingLine(running, resolved.state);
+}
+
+/** Prints which plugins fail now on `running`'s server or page, and where to see why; nothing while none does. */
+function failingLine(running: Running, stateDir: string): void {
+	if (running.failing.length === 0) return;
+	console.log(`failing: ${running.failing.join(", ")} (the Plugins page, or ${serverLog(stateDir)})`);
 }
 
 /** The server of the Pi with the directories `resolved`, started in the background under its supervisor unless it runs. */
@@ -556,7 +602,8 @@ async function startedOn(
 	resolved: PiDirs,
 	port: number | undefined,
 ): Promise<{ readonly dataDir: string; readonly running: Running }> {
-	const dirs = await openPiDirs(resolved);
+	// Its plugin roots aren't checked here: the server's start checks those its device policy loads.
+	const dirs = await openPiDirs(resolved, []);
 	const dataDir = dirs.data;
 	let supervisor: ChildProcess | undefined;
 	const server = await serverOn(dataDir);
@@ -734,6 +781,9 @@ async function status(dirs: PiDirs): Promise<void> {
 		["version", server.version],
 		["started", new Date(server.startedAt).toISOString()],
 		...(server.failedStarts.length === 0 ? [] : [["failed starts", failedText(server.failedStarts)]]),
+		...(server.failing.length === 0
+			? []
+			: [["failing", `${server.failing.join(", ")} (the Plugins page, or ${serverLog(dirs.state)})`]]),
 	];
 	console.log(["running", ...rows.map(([name, value]) => `  ${String(name).padEnd(16)}${value}`)].join("\n"));
 }
@@ -781,6 +831,23 @@ function pluginVerb(name: string | undefined): PluginVerb | undefined {
 				args: { min: 0, max: 1 },
 				flags: ["json"],
 				run: ([folder = "."], flags) => pluginCheckCommand(folder, flags.json === true, version(), context),
+			};
+		case "new":
+			return {
+				args: { min: 1, max: 1 },
+				flags: ["name", "title", "description", "p4", "pi", "dir"],
+				run: async ([folder = ""], flags) => {
+					const { name, title, description, p4 } = flags;
+					if (name === undefined || description === undefined) usage();
+					const args = {
+						folder,
+						name,
+						description,
+						...(title === undefined ? {} : { title }),
+						...(p4 === undefined ? {} : { p4 }),
+					};
+					return pluginNewCommand(args, await newPi(flags), context);
+				},
 			};
 		case "on":
 		case "off":
@@ -891,6 +958,31 @@ async function pluginCommand([verb, ...args]: readonly string[], flags: Flags): 
 	const { output, code } = await known.run(args, flags);
 	process.stdout.write(output);
 	process.exitCode = code;
+}
+
+/** How `p4 plugin new` reaches the Pi `flags` names and this machine. */
+async function newPi(flags: Flags): Promise<NewCommandPi> {
+	const dirs = dirsOf(flags);
+	return {
+		dirs,
+		dataDir: await existingDataDir(dirs.data),
+		home: homedir(),
+		cwd: process.cwd(),
+		root: ROOT,
+		version: version(),
+		ask: askServer,
+		policy: (ctx) => policyOf(dirs, ctx),
+	};
+}
+
+/** The device policy over plugins of the Pi with `dirs`, as its start compiles it; throws as a start would refuse. */
+async function policyOf(dirs: PiDirs, ctx: Context): Promise<PluginPolicy> {
+	const config = await openConfig(await configPlaces(dirs.config), ctx);
+	try {
+		return await pluginPolicyOf(config.boot, config.reader.adminPlaces, homedir(), ctx);
+	} finally {
+		config.reader.close();
+	}
 }
 
 /** How the source verbs reach the Pi `flags` names and the person at this terminal. */
@@ -1049,6 +1141,7 @@ async function restore(
 	}
 	const restarted = await untilRestarted({ ...resolved, data: dataDir }, running.startedAt);
 	console.log(`p4 on ${dataDir}, port ${restarted.port}${await opening(dataDir)}`);
+	failingLine(restarted, resolved.state);
 }
 
 /** Where the backup is, as the person answers: a folder on this computer, the owner's Radius account, or a machine. */

@@ -6,7 +6,7 @@
 // The face shows at once, whole: hidden while its parts load (each drawn by its own plugin once its hold answers), at
 // most `DRAW_WAIT_MS`, so it never arrives in stages.
 
-import { Button, ButtonLink, Switch, Text } from "@earendil-works/elanor-react";
+import { Button, Switch, Text } from "@earendil-works/elanor-react";
 import {
 	type Context,
 	type KeptFrom,
@@ -43,6 +43,7 @@ import {
 import { type ThingFaceShown, ThingPages, useThingFaces } from "@earendil-works/p4/v1/web/kit";
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ErrorLine } from "./error-line.tsx";
+import { FilePolicyLines, useLockedSeeds } from "./file-policy-lines.tsx";
 import { useKindsData } from "./kinds-data.ts";
 import { OpensWithRow, useOpensWithChoices, viewOpensWith } from "./opens-with-choice.tsx";
 import { page } from "./page-messages.ts";
@@ -135,6 +136,7 @@ function FaceRows({
 			{here && row.fixed ? <FixedLine workspace={workspace} /> : null}
 			{here && row.kept !== null ? <KeptLine kept={row.kept} /> : null}
 			{row.blocked === null ? null : <BlockedLine block={row.blocked} />}
+			<FilePolicyLines row={row} />
 			{here ? null : <FromLine path={path} row={row} workspace={workspace} />}
 			{row.letIn ? (
 				<div className={styles.part} data-things-awaits={page?.settings === undefined ? undefined : ""}>
@@ -253,7 +255,10 @@ function Status({
  * where `makes` offers the kind (the add sheet on its make form, starting from this one); then, for a Hide holder, its
  * Hide switch: "From Pi · Hide here" ("Hide here" under the override line), any kind (an override kind's hides the kind
  * from above here, a hidden one turns it back); a reader without Hide and no override line "From Pi · read only here";
- * then "Edit where it lives ›".
+ * then "Edit where it lives ›"; then, for a shown one of a configuration kind that adds up (instructions) with a make
+ * form, let in, where `makes` offers the kind and the reader holds Hide, Override here: the add sheet on its make form
+ * starting from this one, and once made this one disabled here, so the copy replaces it. A locked kind's seed has no
+ * Hide switch (a lock's seed comes down everywhere).
  */
 function FromLine({
 	workspace,
@@ -267,9 +272,13 @@ function FromLine({
 	const { t } = useMessages(page);
 	const names = useNames();
 	const held = useWorkspace(workspace, NO_READ);
-	const hide = held.kind === "ready" ? held.held.can.hide : undefined;
+	const locked = useLockedSeeds();
+	// A lock's seed comes down everywhere: no Hide on it, nor while what the files fix loads.
+	const hideable = locked !== "loading" && !locked.has(row.thing);
+	const hide = held.kind === "ready" && hideable ? held.held.can.hide : undefined;
 	const makes = useWatch(held.kind === "ready" ? held.held.can.present?.makes : undefined);
 	const kinds = useKindsData(["kinds"])?.kinds;
+	const pageOfKind = useRegistry(ThingPages)?.get(row.kind)?.value;
 	const links = useLinks();
 	const action = useAction(hide);
 	const [overriding, setOverriding] = useState(false);
@@ -277,7 +286,18 @@ function FromLine({
 	if (kind === undefined || row.from === null) return null;
 	const place = placeName(path, row.from, names);
 	// Override here only where `makes` offers the kind (none in a session for session defaults, `appliesOnlyBelow`).
-	const overrideLine = kind.override && !row.hidden && makes !== undefined && mayMake(makes, { name: row.kind });
+	const offered = !row.hidden && makes !== undefined && mayMake(makes, { name: row.kind });
+	const overrideLine = kind.override && offered;
+	// A kind that adds up has no one-per-place rule to replace this one: its Override here disables it here, so it
+	// needs Hide, and a make form to start the copy from this one's values.
+	const copies =
+		!kind.override &&
+		offered &&
+		row.letIn &&
+		hide !== undefined &&
+		pageOfKind?.configuration === true &&
+		pageOfKind.make !== undefined;
+	const open = (thing: ThingId) => links.open({ kind: "thing", workspace, thing }, SETTINGS);
 	// One tree whatever the lines: "Edit where it lives" keeps its place (and its element) as the hold of the place
 	// answers and Hide or Override here appear.
 	return (
@@ -323,13 +343,27 @@ function FromLine({
 					{overrideLine ? t("hideHere") : t("hideFrom", place)}
 				</RowNote>
 			)}
-			<EditWhereItLives from={row.from} thing={row.thing} />
+			<EditWhereItLives
+				from={row.from}
+				onOverride={copies ? () => setOverriding(true) : undefined}
+				thing={row.thing}
+			/>
 			<ErrorLine text={action.error} />
 			{overriding ? (
 				<AddThing
 					onAdded={(added) => {
 						setOverriding(false);
-						if (added.kind === "thing") links.open({ kind: "thing", workspace, thing: added.thing }, SETTINGS);
+						if (added.kind !== "thing") return;
+						if (!copies || hide === undefined) {
+							open(added.thing);
+							return;
+						}
+						// The copy opens once this one is disabled here; refused, the face stays and says why.
+						action
+							.run((ctx) => hide.hideThing({ thing: row.thing, shown: false }, ctx))
+							.then((result) => {
+								if (result.kind === "done") open(added.thing);
+							});
 					}}
 					onClose={() => setOverriding(false)}
 					start={{ kind: row.kind, overrides: row.thing }}
@@ -341,24 +375,40 @@ function FromLine({
 }
 
 /**
- * "Edit where it lives ›": a link to thing `thing`'s Settings face at `from`, the place it lives (the page's one link
- * listener: a history step to its arrival address), shown where the reader may see it there.
+ * The rows under a thing from above's lines: "Edit where it lives ›", a link to thing `thing`'s Settings face at `from`,
+ * the place it lives (the page's one link listener: a history step to its arrival address), shown where the reader may
+ * see it there; then Override here with `onOverride`. Rows of the face's own look, in the link colour, their last line
+ * the part's first below them; no list where neither shows.
  */
-function EditWhereItLives({ from, thing }: { readonly from: WorkspaceId; readonly thing: ThingId }) {
+function EditWhereItLives({
+	from,
+	thing,
+	onOverride,
+}: {
+	readonly from: WorkspaceId;
+	readonly thing: ThingId;
+	readonly onOverride: (() => void) | undefined;
+}) {
 	const { t } = useMessages(page);
 	const links = useLinks();
 	const home = useLocate({ kind: "thing", workspace: from, thing });
-	if (home.kind !== "ready") return null;
+	const edits = home.kind === "ready";
+	if (!edits && onOverride === undefined) return null;
 	return (
-		<ButtonLink
-			className={styles.whereItLives}
-			data-things-where-it-lives=""
-			density="compact"
-			hierarchy="tertiary"
-			href={links.href({ kind: "thing", workspace: from, thing }, SETTINGS)}
-		>
-			{t("editWhereItLives")}
-		</ButtonLink>
+		<div className={styles.fromRows}>
+			<RowList>
+				{edits ? (
+					<ActionRow
+						data={{ "data-things-where-it-lives": "" }}
+						href={links.href({ kind: "thing", workspace: from, thing }, SETTINGS)}
+						label={t("editWhereItLives")}
+					/>
+				) : null}
+				{onOverride === undefined ? null : (
+					<ActionRow data={{ "data-things-override": "copy" }} label={t("overrideHere")} onChoose={onOverride} />
+				)}
+			</RowList>
+		</div>
 	);
 }
 

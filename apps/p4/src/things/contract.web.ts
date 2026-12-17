@@ -88,7 +88,7 @@ export {
 export { type MoveOffer, type MoveOfferArgs, type MoveOption, MoveOptions, moveOption } from "./move-options.ts";
 export { type Names, useKindIcon, useNames } from "./names.ts";
 export { type OverriddenStart, useOverriddenStart } from "./overridden-start.ts";
-export { type OverrideState, overrideStateOf } from "./override-state.ts";
+export { inEffectOf, type OverrideState, overrideStateOf } from "./override-state.ts";
 export { type PageHoldEntry, PageHolds, pageHold } from "./page-holds.ts";
 export {
 	type PageContent,
@@ -100,6 +100,7 @@ export {
 } from "./page-view.ts";
 export { useMe, usePerson } from "./people-page.ts";
 export { type PiSetting, PiSettings } from "./pi-settings.ts";
+export { usePublicHref } from "./public-href.ts";
 export { Recommended, type RecommendedByPlace, type RecommendedEntry } from "./recommended.ts";
 export {
 	ActionRow,
@@ -277,7 +278,8 @@ export type ConfirmPopoverProps = {
  * opens) and the act in the danger colour, a refusal above them. While the act is out only its outcome closes it (Back
  * still does, the act's context then aborted, as a `ConfirmSheet`'s); refused, it stays open saying why; done, it
  * closes. Closed, the focus goes back to the trigger, unless the act took the row away or the owner moved the focus on
- * (to the next row): then the focus is the owner's.
+ * (to the next row): then the focus is the owner's. The return skips the trigger's own Base UI focus handlers,
+ * so its tooltip stays closed. Tab and hover still open it.
  */
 export const ConfirmPopover = thingsWeb.component<ConfirmPopoverProps>("confirm-popover");
 

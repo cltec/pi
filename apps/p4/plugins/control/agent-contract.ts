@@ -1,6 +1,6 @@
 // What a session's agents may do to the server (`pi.control.agent-plugins { session }`, target §21): apply, restart,
-// read the config files, list the plugins, turn them on and off and change the plugin sources, only while the
-// session's agents hold Work on This device: the power of a shell on the server's machine.
+// read the config files, list the plugins, turn them on and off, change the plugin sources and make a new plugin, only
+// while the session's agents hold Work on This device: the power of a shell on the server's machine.
 // Not in the contract: only the control plugin's own worker facet holds it.
 
 import {
@@ -11,7 +11,10 @@ import {
 	ConfigFileReport,
 	EpochMs,
 	evolve,
+	FolderPath,
+	lit,
 	method,
+	NewPluginArgs,
 	nul,
 	obj,
 	opt,
@@ -26,7 +29,7 @@ import {
 	str,
 	union,
 } from "@earendil-works/p4/v1";
-import { InstallAnswer, SOURCE_TEXT, SourceRow, SourcesChanged } from "./contract.ts";
+import { InstallAnswer, SOURCE_TEXT, SourceRow, SourcesChanged, SwitchedAnswer } from "./contract.ts";
 import { controlPlugin } from "./plugin.ts";
 
 /** An apply's fields as the agents get them (`AgentApplied`; the apply tool's answer adds its kind). */
@@ -84,8 +87,9 @@ export type AgentPluginList = Static<typeof AgentPluginList>;
  * the server's log, which says why. `apply()` builds the changed plugins and rolls them out (the server, the running
  * workers, this one too, the page) and answers the record; `restart()` answers, then the server closes and its
  * supervisor starts it again. Both refuse unless the session's agents hold Work on This device (`forbidden`);
- * `restart()` also on a server no supervisor runs (`unavailable`: it would only stop), and where the checkout would not
- * start (`unavailable`, each problem with what to run: `ServerRuntime.startCheck`). `config({ check? })` answers the
+ * `restart()` also on a server no supervisor runs (`unavailable`: it would only stop), and where the start would not
+ * serve (`unavailable`: the checkout, each problem with what to run, or the device policy's problems:
+ * `ServerRuntime.startCheck`). `config({ check? })` answers the
  * config files' report (`check`: read everything again and wait for the owners' reports), also only with Work on This
  * device. Version 2: `failedStarts`, `log`; version 3: `config`.
  */
@@ -117,7 +121,7 @@ const AgentPluginsV4 = evolve(AgentPluginsV3, (e) =>
  * `removeSource`, `update` (one source, or every source with an update), `retrySource` and `checkUpdates` (reads
  * only; the rows after).
  */
-export const AgentPlugins = evolve(AgentPluginsV4, (e) =>
+const AgentPluginsV5 = evolve(AgentPluginsV4, (e) =>
 	e
 		.addMethod("sources", obj({}), arr(SourceRow))
 		.addMethod("install", obj({ source: SOURCE_TEXT, turnOn: opt(arr(PluginName)) }), InstallAnswer)
@@ -126,3 +130,30 @@ export const AgentPlugins = evolve(AgentPluginsV4, (e) =>
 		.addMethod("retrySource", obj({ source: PluginSourceKey }), SourcesChanged)
 		.addMethod("checkUpdates", obj({}), arr(SourceRow)),
 );
+
+/** Version 6: `switch` answers each switched plugin's state after the change too (`SwitchedAnswer`). */
+const AgentPluginsV6 = evolve(AgentPluginsV5, (e) => e.result("switch", SwitchedAnswer));
+
+/**
+ * A new plugin's answer (the agents' `new`, `p4 plugin new` through the control plugin's `plugin-new`): the folder the
+ * scaffold made, always, with its files; the install of it as a folder source as the sources answered it, or
+ * `not_known` (its answer was lost: the sources object released, a disconnect); the lines the command prints and the
+ * tool shows after the made folder, and whether it failed (`sourceAnswer`'s verdict; `not_known` always).
+ */
+export const NewPluginAnswer = obj({
+	kind: lit("made"),
+	folder: FolderPath,
+	files: arr(str()),
+	install: union([InstallAnswer, obj({ kind: lit("not_known"), why: str() })]),
+	lines: arr(str()),
+	failed: bool(),
+});
+
+/** A new plugin's answer (see `NewPluginAnswer`). */
+export type NewPluginAnswer = Static<typeof NewPluginAnswer>;
+
+/**
+ * Version 7 adds `new`: a plugin repository written into a new folder on the server's machine
+ * (`ServerRuntime.newPlugin`) and added as a folder source (`NewPluginAnswer`), only with Work on This device.
+ */
+export const AgentPlugins = evolve(AgentPluginsV6, (e) => e.addMethod("new", NewPluginArgs, NewPluginAnswer));

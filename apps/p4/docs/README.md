@@ -4,9 +4,9 @@ p4 is one Pi per person: a server on the person's machine, one worker process pe
 plugins, built on Chord (`packages/chord`: objects, admission, tables, lists, reload) and Durable (`packages/durable`:
 the agent's runtime). A plugin runs as facets on three hosts: the server (`server.ts`), a session's worker
 (`worker.ts`) and the page (`web.tsx`), and imports p4 only through its API: the base's entry points and the built-in
-plugins' contracts (`plugins.md` §1). A plugin is a folder of
-a repository, named by its one `plugin("<name>")` call (the built-ins `pi.<plugin>`); a repository is one plugin or the
-folders its `package.json` lists in `chord.plugins` (`plugins.md` §1, "Layouts"). The things layer
+plugins' contracts (`plugins.md` §1). A plugin is a folder of a repository, named by its `plugin.json` (its maker
+`plugin("<name>")` repeats the name; the built-ins `pi.<plugin>`); a repository is one plugin or the folders its
+`package.json` lists in `chord.plugins` (`plugins.md` §1, "Layouts"). The things layer
 (`src/things`, in the base) is the shared model: workspaces hold things of kinds; a grant gives a party a tick on a
 thing; the World answers who may do what and serves the lists. Pages are React on Elanor, for desktop and phone.
 
@@ -188,6 +188,7 @@ The task's path above, `process.md` "Review", the diff and its commit messages; 
 | `writing-plugins.md` | 3.1k | a plugin in its own repository: make, check, test, configure, share |
 | `target-api.md` | 209k | the decided design, by section; "(ERNDL-…, planned)" marks the unbuilt |
 | `things-decisions.md` | 97k | why the things layer is as it is, by item number |
+| `radius-sharing.md` | 6.7k | sharing a Pi through Radius: links at its Radius address, Radius accounts, the access report |
 | `pi-roam.md` | 1.5k | what Pi and Pi Roam are, for agents in every Pi: the overview the docs tools start with |
 
 **Docs agents read.** A Pi's agents read the shipped docs through the docs plugin's tools as `pi:<topic>` (the list is

@@ -7,9 +7,10 @@
 //
 // A login's own model catalog (OpenRouter's per key, a Radius login's from its gateway: `account-catalog.ts`) is a row of
 // its own table (`AccountCatalogs`), never read with the login's row: a request's auth reads the login's row, and a
-// catalog can be hundreds of models. It records the secret it was fetched with (`token`) and is saved only while the
-// login's row still selects that secret (`saveCatalog`); it counts only while it still does, so whatever selects a new
-// one (a sign-in again) leaves it behind without touching it, and a rotation, written at
+// catalog can be hundreds of models. It records the key source it was fetched with (`token`: the secret, or the
+// digest of an owner's key value or a file's key with its address, never its text) and is saved only while the provider still
+// uses that source (`saveCatalog`); it counts only while it still does, so whatever selects a new one (a sign-in
+// again, a new key value) leaves it behind without touching it, and a rotation, written at
 // the same token, keeps it. Rows left behind go as the store opens and with their login. Only the login's account reads
 // them (`model-provider-account.ts`), through queries of their own.
 //
@@ -23,6 +24,7 @@
 
 import {
 	arr,
+	awaitWithContext,
 	BACKGROUND_CONTEXT,
 	bool,
 	type Context,
@@ -48,8 +50,10 @@ import {
 	type Tx,
 	union,
 	unknown,
+	until,
 	uuidv7,
 	withAbortSignal,
+	withCancel,
 } from "@earendil-works/p4/v1";
 import { configFile, ServerRuntime, staleConfig } from "@earendil-works/p4/v1/server";
 import { saveSignInCredential } from "@earendil-works/p4/v1/server/auth";
@@ -70,6 +74,7 @@ import {
 	type RequestAuth,
 	SignInMethod,
 } from "./contract.ts";
+import { isKeyValueSource, keyDigest, keySourceOf } from "./key-source.ts";
 import { messages } from "./messages.ts";
 import { ModelsFile } from "./models-file.ts";
 import {
@@ -78,6 +83,7 @@ import {
 	type EffectiveSetup,
 	type KeyFrom,
 	type LoginPlace,
+	ModelProviderAccount,
 	ModelProviderStore,
 	ProviderSetup,
 	type ProviderSignIn,
@@ -86,27 +92,27 @@ import {
 	type StoredConfig,
 	StoredHeader,
 } from "./own.server.ts";
+import { NOT_OFFERED, REQUEST_BUDGET_MS } from "./own.ts";
 import { providersPlugin } from "./plugin.ts";
 import { changedPromptCache } from "./prompt-cache.ts";
+import { apisOf } from "./provider-apis.ts";
 import { catalogModelsOf } from "./provider-catalog.ts";
 import {
-	apisOf,
 	configRoute,
 	DEFAULT_ROUTE,
 	emptyConfig,
 	entryOf,
-	fileConfig,
 	fileKeyOf,
-	keySourceOf,
-	modelHeaders,
 	patchedConnection,
 	piecesOf,
 	sameRoute,
+	setupRevision,
 	withHeader,
 	withModel,
 	withOverride,
 } from "./provider-config.ts";
 import {
+	configuredHeaders,
 	keyAuth,
 	problemRefusal,
 	refusal,
@@ -114,6 +120,7 @@ import {
 	resolveValue,
 	withConfiguredAuth,
 } from "./provider-request.ts";
+import { type SetupIndex, setupIndex, signedForHere } from "./setup-index.ts";
 import {
 	authorizeStored,
 	decodeCredential,
@@ -224,9 +231,6 @@ const Configs = providersPlugin.table("configs", {
 	indexes: { by_values: ["hasValues", "provider"] },
 });
 
-/** How long one request may wait for its key and headers in all: its turn, the variables, each command. */
-const REQUEST_BUDGET_MS = 15_000;
-
 /** Each login's own model catalog (see the file's head): its model provider, the secret it was fetched with, the catalog. */
 const AccountCatalogs = providersPlugin.table("account-catalogs", {
 	version: 1,
@@ -276,10 +280,13 @@ export function serveModelProviderStore(host: FacetHost<P4Principal>): void {
 							}
 						}, ctx);
 					}
-					// A catalog left behind (of a secret no longer selected, or of a login gone) goes: a login's own few.
+					// A catalog left behind (of a secret no longer selected, or of a login gone) goes: a login's own few. One
+					// of a key value or a file's key stays while its login is there: its account shows it only while that is
+					// still the key (the setup it needs isn't read before the store opens).
 					const stale: ProviderId[] = [];
 					for await (const { provider, token } of catalogs.rows(query(AccountCatalogs), ctx)) {
-						if ((await read(provider, ctx))?.token !== token) stale.push(provider);
+						const row = await read(provider, ctx);
+						if (row === undefined || (!isKeyValueSource(token) && row.token !== token)) stale.push(provider);
 					}
 					if (stale.length > 0) {
 						await self.tx(async (tx) => {
@@ -300,20 +307,40 @@ export function serveModelProviderStore(host: FacetHost<P4Principal>): void {
 			/** A request's reading of its provider: its row, its configuration, a kept one's file key (none: `undefined`). */
 			type Snapshot = {
 				readonly row: ProviderRow;
-				readonly config: StoredConfig;
+				/** Its setup as a request reads it: its configuration, route, revision and models' headers. */
+				readonly setup: SetupIndex;
 				readonly fileKey: string | undefined;
 			};
 			/** A request's auth and the snapshot it was resolved from (read again after its key was resolved). */
 			type Resolved = { readonly auth: RequestAuth; readonly snapshot: Snapshot };
 			/** The key source a snapshot's request uses (`keySourceOf`). */
-			const keySourceNow = ({ row, config, fileKey }: Snapshot) =>
-				keySourceOf(fileKey === undefined ? row.keyFrom : "file", row.token, config.revision);
-			/** Model provider `provider`'s row and configuration (none set: `emptyConfig`), read together. */
-			const snapshot = (provider: ProviderId, context: Context) =>
-				self.tx(async (tx: Tx) => {
-					const row = await tx.get(rows, { provider });
-					return { row, config: configIn(await tx.get(configs, { provider }), provider) };
-				}, context);
+			const keySourceNow = ({ row, setup, fileKey }: Snapshot) =>
+				fileKey === undefined
+					? keySourceOf(row.keyFrom, row.token, keyDigest(row.keyValue), setup.route)
+					: keySourceOf("file", row.token, keyDigest(fileKey), setup.route);
+			/**
+			 * Refuses a request whose model's definition is no longer at `binding`'s revision (`stale`), or no longer
+			 * offered, as `row`'s account has it now (a back-reference, taken per call within `budget`).
+			 */
+			const modelAt = async (
+				row: ProviderRow,
+				binding: Extract<Binding, { readonly kind: "model" }>,
+				budget: Context,
+				ctx: Ctx<P4Principal>,
+			) => {
+				const account = await awaitWithContext(
+					ctx.get(ModelProviderAccount, { provider: row.provider, providerType: row.providerType }),
+					budget,
+				);
+				const now = await account.bound({ model: binding.model }, budget);
+				if (now === null) throw notOffered(row.provider, binding.model);
+				if (now.revision !== binding.modelRevision) {
+					throw refusal("stale", row.provider, messages.message("configStale"));
+				}
+			};
+			/** Model provider `provider`'s stored configuration row (none: no configuration). */
+			const snapshotConfig = (provider: ProviderId, context: Context) =>
+				self.tx((tx: Tx) => tx.get(configs, { provider }), context);
 			/** Model provider `provider`'s setup now (`ProviderSetup`: a back-reference, taken per call). */
 			const setupOf = async (provider: ProviderId, ctx: Ctx<P4Principal>) =>
 				(await ctx.get(ProviderSetup, { provider })).setup.value;
@@ -431,9 +458,15 @@ export function serveModelProviderStore(host: FacetHost<P4Principal>): void {
 					if (kept !== undefined) tx.check(() => fenced(kept.generation));
 					const route = kept === undefined ? configRoute(config) : kept.route;
 					const revision = kept === undefined ? config.revision : kept.revision;
+					// A sign-in again is for the default route only: a configured one signs in at the revision the person saw.
+					if (mode.kind === "replace" && !sameRoute(route, DEFAULT_ROUTE)) {
+						return {
+							kind: "refused",
+							error: refusal("sign-in-at", provider, messages.message("signInAtAddress")),
+						};
+					}
 					const meanwhile =
 						(row !== undefined && before !== undefined && !sameKeySource(row, before)) ||
-						(mode.kind === "replace" && !sameRoute(route, DEFAULT_ROUTE)) ||
 						(mode.kind === "at" && revision !== mode.revision);
 					if (meanwhile) return { kind: "refused", error: changedMeanwhile(provider) };
 					const selection = {
@@ -541,9 +574,11 @@ export function serveModelProviderStore(host: FacetHost<P4Principal>): void {
 				}
 			};
 			/**
-			 * `request`'s work in its turn: the key and headers resolved from the row and configuration read before, then
-			 * read again: another revision is `stale`; another key source (a sign-in, a new key value, a rotation to a new
-			 * secret) resolves once more, then `key-switched`. A problem resolving is kept (`problems`) and refused.
+			 * `request`'s work in its turn: its model's definition checked (another revision is `stale`), the key and
+			 * headers resolved from the row and configuration read before, then read again. Another configuration or key
+			 * source (a sign-in, a new key value or header, a rotation to a new secret) resolves once more from the newest,
+			 * then `key-switched`; a configuration that moves while it waits (a command running, a variable not read yet)
+			 * ends that wait at once. A problem resolving is kept (`problems`) and refused.
 			 */
 			const resolveRequest = async (
 				provider: ProviderId,
@@ -554,17 +589,21 @@ export function serveModelProviderStore(host: FacetHost<P4Principal>): void {
 			): Promise<Resolved> => {
 				for (let tries = 0; ; tries++) {
 					const before = await bound(provider, binding, budget, ctx);
-					const outcome = await resolveFrom(before, model, budget, ctx);
+					// In its turn, before anything resolves: a model whose definition changed while the request waited
+					// (a catalog's change alone) is refused now, never after its command ran.
+					if (binding.kind === "model") await modelAt(before.row, binding, budget, ctx);
+					const outcome = await untilMoved(before, budget, ctx, (step) => resolveFrom(before, model, step, ctx));
 					const after = await bound(provider, binding, budget, ctx);
 					if (
+						outcome.kind !== "moved" &&
 						sameKeySource(before.row, after.row) &&
 						before.fileKey === after.fileKey &&
-						before.config.revision === after.config.revision
+						before.setup.revision === after.setup.revision
 					) {
 						if (outcome.kind === "problem") {
 							problems.set({
 								...problems.value,
-								[provider]: { problem: outcome.problem, revision: after.config.revision },
+								[provider]: { problem: outcome.problem, revision: after.setup.revision },
 							});
 							throw problemRefusal(provider, outcome.problem);
 						}
@@ -575,10 +614,40 @@ export function serveModelProviderStore(host: FacetHost<P4Principal>): void {
 				}
 			};
 			/**
+			 * `step`'s outcome with a context that also ends once provider's configuration moves from `before`'s
+			 * (`moved`: its waits end, a command it runs is stopped), so a wait for what the newest configuration no
+			 * longer names (a header's variable withdrawn) never holds the turn; the budget's end stays the budget's.
+			 */
+			const untilMoved = async <T>(
+				before: Snapshot,
+				budget: Context,
+				ctx: Ctx<P4Principal>,
+				step: (context: Context) => Promise<T>,
+			): Promise<T | { readonly kind: "moved" }> => {
+				const watch = withCancel(budget);
+				const moved = new AbortController();
+				const setup = (await awaitWithContext(ctx.get(ProviderSetup, { provider: before.row.provider }), budget))
+					.setup;
+				void until(setup, (now) => setupRevision(now) !== before.setup.revision, watch.context).then(
+					() => moved.abort(),
+					() => {},
+				);
+				// Set: `request` gave the budget one.
+				const signal = AbortSignal.any([budget.abortSignal!, moved.signal]);
+				try {
+					return await step(withAbortSignal(signal, budget));
+				} catch (error) {
+					if (moved.signal.aborted && budget.abortSignal?.aborted !== true) return MOVED;
+					throw error;
+				} finally {
+					watch.cancel();
+				}
+			};
+			/**
 			 * Model provider `provider`'s row and configuration (a kept one's: its file entry while in force, its key the
-			 * entry's when it declares one, `fileKey`), as `binding` asks: refused `stale` when not at its revision, and
-			 * `needs-model` with a configuration for a request that names no model; refused while a kept one's entry is
-			 * not in force. Read before and after the key is resolved, so a configuration that lands meanwhile is caught.
+			 * entry's when it declares one, `fileKey`), refused `needs-model` with a configuration for a request that names
+			 * no model (`binding`), and while a kept one's entry is not in force. Read before and after the key is
+			 * resolved, so a configuration that lands meanwhile is caught.
 			 */
 			const bound = async (
 				provider: ProviderId,
@@ -586,25 +655,22 @@ export function serveModelProviderStore(host: FacetHost<P4Principal>): void {
 				context: Context,
 				ctx: Ctx<P4Principal>,
 			): Promise<Snapshot> => {
-				const kept = keptSetup(await setupOf(provider, ctx));
-				if (kept?.kind === "pending") throw refusal("kept-pending", provider, kept.reason);
-				const { row, config: stored } = await snapshot(provider, context);
+				const now = await awaitWithContext(setupOf(provider, ctx), context);
+				if (now.kind === "pending") throw refusal("kept-pending", provider, now.reason);
+				const row = await read(provider, context);
 				if (row === undefined) throw noProvider(provider);
-				const config = kept === undefined ? stored : fileConfig(provider, kept.entry, kept.revision);
-				if (binding.kind === "revision" && config.revision !== binding.revision) {
-					throw refusal("stale", provider, messages.message("configStale"));
-				}
-				if (binding.kind === "none" && config.revision !== NO_CONFIG) {
+				const setup = setupIndex(provider, now);
+				if (binding.kind === "none" && setup.revision !== NO_CONFIG) {
 					throw refusal("needs-model", provider, messages.message("needsModel"));
 				}
-				return { row, config, fileKey: kept === undefined ? undefined : fileKeyOf(kept) };
+				return { row, setup, fileKey: fileKeyOf(now) };
 			};
 			/**
 			 * The auth `row` and `config` give a request for `model` (none: the provider's headers only), or the problem
 			 * resolving its key or a header met.
 			 */
 			const resolveFrom = async (
-				{ row, config, fileKey }: Snapshot,
+				{ row, setup, fileKey }: Snapshot,
 				model: ModelId | undefined,
 				budget: Context,
 				ctx: Ctx<P4Principal>,
@@ -615,7 +681,7 @@ export function serveModelProviderStore(host: FacetHost<P4Principal>): void {
 				let variables: Reference<typeof ProviderVariables> | undefined;
 				// A back-reference (the variables follow this store): taken when a value reads one.
 				const variablesNow = async () => {
-					variables ??= await ctx.get(ProviderVariables, {});
+					variables ??= await awaitWithContext(ctx.get(ProviderVariables, {}), budget);
 					return variables;
 				};
 				/** One request's auth from key value `text` (a file's key, an owner's key value), or its problem. */
@@ -644,35 +710,31 @@ export function serveModelProviderStore(host: FacetHost<P4Principal>): void {
 					case "none":
 						throw needsSignIn(provider);
 					case "secret":
-						if (!sameRoute(row.signedFor, configRoute(config))) {
+						if (!signedForHere(setup, row.token, row.signedFor)) {
 							throw refusal("address-changed", provider, messages.message("addressChanged"));
 						}
 						auth =
 							row.providerType === COMPATIBLE_TYPE
-								? await storedKey(row, ctx)
+								? await storedKey(row, budget)
 								: await authorizeStored(
 										{ ...row, thing: provider },
 										await providerOf(row.providerType),
 										credentialRow(provider),
 										ctx,
+										signal,
 									);
 						break;
 				}
 				const headers =
-					config.headers.length === 0
+					setup.config.headers.length === 0
 						? ({ kind: "headers", headers: {} } as const)
-						: await resolveHeaders(config.headers, await variablesNow(), signal, budget);
+						: await resolveHeaders(setup.config.headers, await variablesNow(), signal, budget);
 				if (headers.kind === "problem") return headers;
-				const configured = { ...headers.headers, ...(model === undefined ? {} : modelHeaders(config, model)) };
-				const authHeader = config.connection.authHeader === true;
+				const authHeader = setup.config.connection.authHeader === true;
+				const forModel = model === undefined ? undefined : setup.modelHeaders.get(model);
 				return {
 					kind: "auth",
-					auth: withConfiguredAuth(
-						provider,
-						auth,
-						Object.keys(configured).length === 0 ? undefined : configured,
-						authHeader,
-					),
+					auth: withConfiguredAuth(provider, auth, configuredHeaders(headers.headers, forModel), authHeader),
 				};
 			};
 			/**
@@ -731,6 +793,7 @@ export function serveModelProviderStore(host: FacetHost<P4Principal>): void {
 								keyFrom,
 								keyVariables: key === undefined ? [] : variablesOf(key),
 								keyCommand: key?.kind === "command",
+								keyDigest: key === undefined ? "" : keyDigest(keyValue),
 								...(signedFor === undefined ? {} : { signedFor }),
 							};
 						},
@@ -825,8 +888,21 @@ export function serveModelProviderStore(host: FacetHost<P4Principal>): void {
 						},
 						ctx,
 					),
-				replaceConfig: ({ provider, owner, config: entry, revision }, ctx) =>
-					configure(provider, { owner, expected: revision, change: (config) => piecesOf(config, entry) }, ctx),
+				replaceConfig: async ({ provider, owner, config: entry, revision }, ctx) => {
+					// The entry as given is checked first: a piece the conversion would read as none (`models: null`) is
+					// refused, never taken for an empty one.
+					const checked = checkConfig(await checkKindOf(provider, ctx), entry, { kind: "app" });
+					if (checked.kind === "refused") {
+						throw invalid("args", `providers: ${provider}: its configuration is refused`, {
+							message: checked.reason,
+						});
+					}
+					return configure(
+						provider,
+						{ owner, expected: revision, change: (config) => piecesOf(config, entry) },
+						ctx,
+					);
+				},
 				setKeyValue: ({ provider, keyValue, revision }, ctx) => {
 					// A literal key is typed with Sign in (into Secrets): a key value reads a variable or runs a command.
 					if (!isReference(keyValue)) {
@@ -937,11 +1013,11 @@ export function serveModelProviderStore(host: FacetHost<P4Principal>): void {
 					},
 				),
 				authorize: async ({ provider }, ctx) => (await request(provider, undefined, NO_BINDING, ctx)).auth,
-				request: async ({ provider, model, revision }, ctx) =>
-					(await request(provider, model, { kind: "revision", revision }, ctx)).auth,
+				request: async ({ provider, model, modelRevision }, ctx) =>
+					(await request(provider, model, { kind: "model", model, modelRevision }, ctx)).auth,
 				catalogAuth: async ({ provider }, ctx) => {
 					const { auth, snapshot: now } = await request(provider, undefined, CURRENT, ctx);
-					const { baseUrl } = now.config.connection;
+					const { baseUrl } = now.setup.config.connection;
 					return {
 						auth,
 						keySource: keySourceNow(now),
@@ -949,16 +1025,12 @@ export function serveModelProviderStore(host: FacetHost<P4Principal>): void {
 					};
 				},
 				saveCatalog: async ({ provider, token, catalog }, ctx) => {
-					// The key source now: a kept one's from its setup, read before the write's own check.
-					const kept = keptSetup(await setupOf(provider, ctx));
+					// The key source now: the setup read before the write's own check of the row.
+					const setup = await setupOf(provider, ctx);
 					return self.tx(async (tx) => {
 						const row = await tx.get(rows, { provider });
-						if (row === undefined || kept?.kind === "pending") return false;
-						const config =
-							kept === undefined
-								? configIn(await tx.get(configs, { provider }), provider)
-								: fileConfig(provider, kept.entry, kept.revision);
-						const now = { row, config, fileKey: kept === undefined ? undefined : fileKeyOf(kept) };
+						if (row === undefined || setup.kind === "pending") return false;
+						const now = { row, setup: setupIndex(provider, setup), fileKey: fileKeyOf(setup) };
 						if (keySourceNow(now) !== token) return false;
 						tx.put(catalogs, { provider, token, catalog });
 						return true;
@@ -982,23 +1054,40 @@ export function serveModelProviderStore(host: FacetHost<P4Principal>): void {
 						if (row === undefined || row.token === "") continue;
 						const credential = await readable(provider, row.token, ctx);
 						if (credential === undefined) continue;
-						found.push({ provider, providerType: row.providerType, credential });
+						found.push({
+							provider,
+							providerType: row.providerType,
+							credential,
+							...(row.signedFor === undefined ? {} : { signedFor: row.signedFor }),
+						});
 					}
 					return found;
 				},
-				placeOf: async ({ providerType, credential, among }, ctx) => {
+				placeOf: async ({ providerType, credential, signedFor, among }, ctx) => {
 					// `logins` of the old Pi answered it: a credential its vault held, so pi-ai's (the carry-over sealed it
 					// on the way, the schema only says JSON).
 					const carried = credential as Credential;
+					const wanted = new Set(among);
 					let place: LoginPlace = { kind: "none" };
 					// The whole table, in key order: a Pi's model providers are few, and none is indexed by provider type.
 					for await (const row of rows.rows(query(Rows), ctx)) {
-						if (row.providerType !== providerType || !among.includes(row.provider)) continue;
+						if (row.providerType !== providerType || !wanted.has(row.provider)) continue;
+						// A key of another source (an owner's value) works whatever a stored credential could: never replaced.
+						if (row.keyFrom === "config-value") continue;
 						const stored = row.token === "" ? undefined : await readable(row.provider, row.token, ctx);
-						if (stored === undefined) {
-							// The first that can't be used, unless a later one holds it already.
-							if (place.kind === "none") place = { kind: "signInAgain", provider: row.provider };
-						} else if (sameCredential(stored, carried)) return { kind: "holds", provider: row.provider };
+						if (stored !== undefined) {
+							if (sameCredential(stored, carried) && sameRoute(row.signedFor, signedFor)) {
+								return { kind: "holds", provider: row.provider };
+							}
+							continue;
+						}
+						// The first that can't be used, of the login's route and not kept (a file's entry owns its key),
+						// unless a later one holds it already.
+						if (place.kind !== "none" || keptSetup(await setupOf(row.provider, ctx)) !== undefined) continue;
+						const config = configIn(await snapshotConfig(row.provider, ctx), row.provider);
+						if (sameRoute(configRoute(config), signedFor)) {
+							place = { kind: "signInAgain", provider: row.provider, revision: config.revision };
+						}
 					}
 					return place;
 				},
@@ -1086,17 +1175,30 @@ function noProvider(provider: ProviderId): Error {
 	return invalid("args", `providers: no model provider ${provider}`);
 }
 
-/** What a request is bound to: no configuration (a version 4 holder's), the configuration now, or a revision of it. */
+/**
+ * What a request is bound to: no configuration (a version 4 holder's), the configuration now, or the revision of its
+ * model's definition (resolved from the configuration now: one that moved without moving the model pairs with it).
+ */
 type Binding =
 	| { readonly kind: "none" }
 	| { readonly kind: "current" }
-	| { readonly kind: "revision"; readonly revision: ConfigRevision };
+	| { readonly kind: "model"; readonly model: ModelId; readonly modelRevision: string };
 
 /** A request bound to no configuration. Never changed. */
 const NO_BINDING: Binding = { kind: "none" };
 
 /** A request of the configuration now (an own catalog's fetch). Never changed. */
 const CURRENT: Binding = { kind: "current" };
+
+/** A request's step ended by its configuration moving. Never changed. */
+const MOVED = { kind: "moved" } as const;
+
+/** The refusal of a request for a model provider `provider` no longer offers. */
+function notOffered(provider: ProviderId, model: ModelId): PluginError {
+	return new PluginError(NOT_OFFERED, `providers: ${provider} offers no model ${model} here`, {
+		message: messages.message("notOffered"),
+	});
+}
 
 /** `setup` when it is a kept provider's (`file` or `pending`); `undefined` for an app-made one or none. */
 function keptSetup(setup: EffectiveSetup) {

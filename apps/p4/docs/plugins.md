@@ -21,10 +21,25 @@ plugins/<plugin>/     a folder of a repository (the built-ins: apps/p4/plugins/,
   test/               one test file per source file
   README.md           what it does, for people choosing plugins: a `# Title` line and a paragraph (required)
   CHANGELOG.md        its releases, `## [1.3.0]` headings (optional)
-  docs/<topic>.md     more pages, shown on its page and to the agents (optional; ERNDL-1838 and ERNDL-1835, planned)
+  docs/<topic>.md     more pages, shown on its page and to the agents (optional)
 ```
 
 `server.ts` runs once per Pi as trusted code, `web.tsx` per tab as the person, `worker.ts` per session as its agent.
+A plugin that fails is left out and reported; only a required one stops the start: the six built-ins the base can't
+run without, and a third party's only when the device policy requires it or a required plugin requires it (target
+§21, "Required plugins").
+
+Any plugin that isn't required can be turned off (the Plugins page, `p4 plugin off`, the agents' switch tool, the Pi's
+`pi.json` `plugins.off`) and on again, without a restart: off, it is never built or loaded on any host, and its things
+answer as an uninstalled kind's (target §21, "On and off"). Another plugin being off is no error of yours: what you hold
+of it waits `not_served`, and what you contribute to its registries waits unread (no host reports it). So `requires` is
+for what your plugin can't work without at all: it shapes the switch's prompts (turning yours on offers its
+requirements; turning one of them off offers yours too) and never keeps anything from loading.
+
+Where plugins come from: Pi's shipped plugins, the device policy's sources (each of their plugins required), the
+owner's sources (`pi.json`'s and the app's), and the owner's two plugin folders (the Pi's own, then the family's
+`~/.config/pi/plugins`). The device policy may leave out the owner's folders (`ownFolder: false`), limit the owner's
+sources (`allowSources`), require plugins by name and deny them (target §28, "The device policy's plugins section").
 
 - Each facet is `export default defineFacet((host, self) => { … })`, found by file name; nothing registers a plugin.
   `plugin()` makes the names, and the facets register what they serve with `defineFacet` and the things layer's
@@ -85,9 +100,11 @@ folder name the Pi's own folder has too (Chord shadows it: shadowed by the Pi's 
 folder's path; its manifest read for its row, claiming no name); every signed-in person reads a
 chosen plugin's title and description by name (`PluginInfo`). When the files can't be read (out of descriptors), the
 start fails ("p4: the plugins could not be read: …") and an apply is refused before anything loads, its change kept for
-the next apply. Until the manifest's rules exclude them in the selection's hook ([ERNDL-1838 Plugin
-manifest](https://linear.app/earendil/issue/ERNDL-1838), its step 2), refused and shadowed folders still load, but for a
-folder claiming a name turned off, which never runs.
+the next apply. A refused or shadowed folder is excluded in the selection's hook: listed, never built or run on any
+host (one that ran before shows "refused · still running" until an Apply removes it). A refused folder of a root
+required as a whole but Pi's own (a test's tested root, an admin's folder of repositories) fails the start, naming it;
+a refused one of Pi's own plugins is judged by its name with the required set (a required plugin refused fails the
+start, any other is excluded).
 
 **Layouts.** A plugin root holds repositories (Chord's `plugin-authoring.md`, "Layout"); Chord names each plugin by
 its folder's path in the root (the Plugins tab shows it) and reads a repository's plugins from its `package.json`:
@@ -140,7 +157,11 @@ acme-tools/                          apps/p4/plugins/      (the root is one repo
   p4's own compiler options and Biome rules, shipped with p4 (`config/`; `test/plugin-kit.test.ts` keeps them p4's).
   TypeScript checks another plugin's contract (a `.ts` under `node_modules`) with the importer's options, so every
   plugin shares these. Its tests run with `--import @earendil-works/p4/v1/testing/register` ([testing.md](testing.md)
-  "Commands"), which strips the types of another plugin's contract installed from npm.
+  "Commands"), which strips the types of another plugin's contract installed from npm. `p4 plugin new <folder> --name
+  <name> --description <text>` (or the agents' `pi__control__plugins__new`) writes such a repository with its scripts,
+  run in this order: `npm install --ignore-scripts`, `npm run format`, `npm run check` (TypeScript, Biome and `p4 plugin
+  check`, which holds the repository to these rules), `npm test`, `npm run test:page`
+  ([writing-plugins.md](writing-plugins.md)).
 - **Everything a plugin imports is its own copy, but the host packages.** A built-in plugin's contract, a file
   imported by relative path (a repository's `shared/`) or a package bundled from the dependencies is a second module
   instance in each importer, frozen at its build; an edit rebuilds every importer. So plugins share identity only
@@ -251,7 +272,7 @@ const DocumentKind = markdownDocumentsPlugin.thing("document", {
 | `override` | where things of the kind are, and which apply (the default, left out, is additive). **Additive** (documents, instructions, logins): any number per place, every one from Pi down applies (a session's agents get every instructions thing on the path, each place's by name, the nearest place last); a place below hides one it doesn't want with Disable here (`hideThing`, Hide's tick: that one is gone there and below, the rest stay; a session keeps only some of its project's rules), a quiet place hides them all. **`override: true`** (coding tools, AGENTS.md files, skills, templates, session defaults: one setting a place may change): one per place (a second make or a move into a place with one is refused, "This place already has one: edit it", and "+ New" offers none there), and the nearest one shown applies; "different here" is Override here (a nearer one, its form starting from the one in effect); Disable here on one from above hides every one of the kind from above there and below (no fallback to one further up: the kind's "nothing", worded by `thingPage`'s `hiddenLine`), showing one again brings it back |
 | `appliesOnlyBelow` | `true` only when its things shape nothing but workspaces made below their place (session defaults: read when a session is made below): none lives where no workspaces are held (a leaf, a session), so `makes` offers none there (no "+ New" row, no Override here), and a make there, a workspace made with one there and a move there are refused (`appliesOnlyBelow`, "This only applies to workspaces made below it, and this place holds none."); one from above still shows there, read only, and can be disabled |
 | `input` | what a make hands over, checked on the server; never a secret |
-| `seed` | `{ name, input }`: the plugin seeds one in Pi, fixed there (the only one without `make`); server code finds it with `OneThing { kind }` |
+| `seed` | `{ name, input }`: the plugin seeds one in Pi, fixed there (the only one without `make`); server code finds it with `OneThing { kind }`; its fields may take values (and a lock) from the config files through `thingServer`'s `policy.value` (§3, "A seeded kind's values from the files") |
 
 - **One tick lets a party in;** a member no tick gives is there for everyone let in. Put every member under a tick or
   say in a comment why it is plain.
@@ -415,6 +436,29 @@ thingServer(host, DocumentKind, {
 | `deleted` | after the thing went, or a refused make | retried, safe to repeat; runs again after the calls on the thing that ran beside it (target §22) |
 | `workspaceGone` | a workspace is gone | clears per-workspace data; retried, and runs again after the calls on things held in the workspace that ran beside it |
 
+**A seeded kind's values from the files.** A seeded kind may take its fields' values from `pi.json`'s
+`kinds["<kind>"].value`, and a layer may lock them: `thingServer`'s `policy: { value: { fields, file?, convert?, read,
+apply }, lock?: { withholds } }` (target-api §4, "Device policy: a seeded kind's values and locks"; the recipe "I want my
+seeded kind to take values from pi.json"). `fields` are the stored form, `file` the file's form where it differs (a
+thing named by key, a folder as typed); `convert` resolves a field to its stored form, per field (`converted`,
+`leftOut` with a value-free reason, or `waiting` on a seeded thing not made yet), `read` answers the seed's fields as
+stored, `apply` writes the fields given through the kind's own store writes and answers each (`written`, `overtaken`,
+`failed` with whether a retry helps), never waiting on an effect the same lock gates; a kind whose `convert` or
+`apply` gives reasons of its plugin's own hands over its `messages`, so `p4 config` and agents read them in words. The things layer pushes a field
+when the file's value changes (a person's later change stands), and while a lock is requested or in force it refuses
+a divergent write at its commit: **every store write of a value field calls `checkLocks` in `tx.check`**, with the
+field's value before and after, through `policySnapshot(self)` declared in the store's factory:
+
+```ts
+// tools/server.ts (shortened): the factory declares the handle; the write reads `from` in its transaction
+const policy = policySnapshot(self);
+tx.check(() => checkLocks(policy, CodingToolsKind.name, codingTools, [{ field: "disabled", from, to: disabled }]));
+```
+
+An effect acting on the stored values (an upload, a sync, a link) follows `effectsOpen(self, kind)`: it runs only while
+it is open (no lock being applied or held closed) and stops when it closes. A field a lock fixes is read only on the
+kind's own Settings part (`useLockedFields(kind, thing)`), with the lock's words.
+
 - **No access check** in `implement`: what is not granted does not exist on the object. Only a method naming
   *another* thing (a machine) checks the caller there: `givesTo(self, workspace, caller)` or `things.answerOf(…)`.
 - **Shared connections stay shared** (the store or a host-lifetime object); a native is owned with `self.open(open,
@@ -494,13 +538,15 @@ Interface names are reserved in the kind; a plain interface member stays plain; 
 interface tick. Native code goes through the owner's registries keyed by kind
 (`MachineHosts` in `environments/contract.server.ts`).
 
-**Device policy.** An admin's `pi.json` may restrict a kind only if the kind says it may: `thingServer`'s
+**Device policy.** An admin's `pi.json` entry naming a kind applies only if the kind says it may: `thingServer`'s
 `policy: { restrict: {} }` lets `make` refuse it (model providers, SSH machines); `restrict: { runs }` also lets
 `allow` and `deny` judge what each thing runs (an MCP server's address), which the kind then keeps as a fact of the
-thing's row through one write path: mark, write with `writeBlock` in the check, settle. Seeded kinds and workspace
+thing's row through one write path: mark, write with `writeBlock` in the check, settle. An entry naming an interface
+whose owner lets policy restrict it (`thingInterface(host, Face, { restrict: true })`) also binds the kinds
+implementing it that declare no `restrict` (seeded ones excepted). Seeded kinds and workspace
 kinds are never restricted. A blocked thing gives no answer, to server code neither, so a kind's own code needs no
-check of its own, except a live connection: it holds `ThingBlocks { thing, kind }` and runs only while `runBlock`
-admits what it captured. Target [§4](target-api.md), "Device policy"; recipe "I want my kind to be restrictable by an
+check of its own, except a live connection: it holds `ThingBlocks { thing, kind }` and runs only while its `block` is
+`null`, and for a runs kind while `runBlock` admits what it captured. Target [§4](target-api.md), "Device policy"; recipe "I want my kind to be restrictable by an
 admin".
 
 ## 5. Messages, refusals, routes
@@ -597,6 +643,32 @@ sees.
 
 **Reload:** what survives is in tables and documents; writables start over. Reload every facet you touch while in
 use (a list open, a worker running), in a test.
+
+**An apply leaves nothing of the old code.** An apply replaces a plugin's facets while the page, the server and the
+workers run on; the old generation is collected once nothing reaches any of it, and one closure of it kept anywhere
+keeps its whole script (every module-level value of it). The bar: after an apply, at most the current generation and
+the one before it are alive; anything older, or anything growing, is a leak. The platform lets go of what it holds by
+itself: registries and their contributions, references and contracts, the language, page state and what Chord's and
+p4's hooks keep. On the page it also mounts the whole UI anew at each apply's end ([page.md](page.md), "A plugin
+apply: the page mounted anew"), so what components keep (memoized props, callbacks, refs, a first render's closure,
+another plugin's entry passed down) goes with them; how a component reads another plugin's entries is a question of
+showing the current one, not of memory. What is left to your code is what it starts outside them:
+- **Page:** what you register on `window`, `document` or another long-lived object (a listener, an observer) and every
+  timer or frame is started in an effect and removed in that effect's cleanup.
+- **Server and worker:** timers, listeners and globals are tied to an attempt: opened by `self.open(start, stop)` (closed
+  at the attempt's end) or stopped at its `ctx`'s abort (`self.onLive`), never left running past it.
+  - Another plugin's registry value is read at its use (`.value` at the call), never kept beyond it: an `observe(...)`
+    answers the value at its start beside `detach`; keep `detach`, not the value. The remount covers only the page,
+    and a long-lived object keeping that first value keeps the contributing plugin's first generation for good.
+- **Everywhere:** nothing at a facet's module level that never stops (a listener, a timer, a hold, a subscription,
+  a global registration that can't be undone, a `customElements.define`): the module runs once per generation and
+  nothing stops what it started. Heavyweight resources (a socket, a worker, a blob URL) are released explicitly.
+
+The check is the hot-swap probe, `hotSwapProbe` from `/v1/testing` ([testing.md](testing.md), "Hot swap"): it
+applies your plugin's facets anew and names what keeps a generation that should be gone. A case of your own can do the
+same: a token in the facet script's scope held by a `WeakRef` (any closure of that generation kept keeps it), collected
+after the apply (in a page, DevTools' `HeapProfiler.collectGarbage`), as `plugins/chrome/test/entry-scrollers-swap.test.ts`
+does.
 
 **State is read-only.** Values handed to Chord (state, admissions, params, arguments, results) and values read from
 it are shared and immutable by contract (nothing enforces it): never change one, never copy one to protect it; make a
@@ -701,6 +773,36 @@ await ctx.get(Workspace, { workspace: "w1" });
 // right: the key function, and a test's ids from `/v1/testing`
 held.line(partyKey({ kind: "person", person: ann.person }));
 await ctx.get(Workspace, { workspace: ids.workspace("w1") });
+```
+
+Old code kept after an apply (§7, "An apply leaves nothing of the old code"):
+
+```tsx
+// A listener started at a facet's top: once per generation, and nothing stops it
+window.addEventListener("message", onMessage);
+// right: in an effect, removed in its cleanup
+useEffect(() => {
+	window.addEventListener("message", onMessage);
+	return () => window.removeEventListener("message", onMessage);
+}, []);
+
+// A timer in an effect with no cleanup: it runs on after the page mounts anew at the apply's end
+useEffect(() => void setInterval(poll, 5_000), []);
+// right
+useEffect(() => {
+	const timer = setInterval(poll, 5_000);
+	return () => clearInterval(timer);
+}, []);
+```
+
+```ts
+// A server facet's timer at module level: every generation's keeps running, and keeps its script
+setInterval(sweep, 60_000);
+// right: opened by an attempt (`contribute`'s or an object's `self`), closed at its end
+self.open(
+	async () => setInterval(sweep, 60_000),
+	(timer) => clearInterval(timer),
+);
 ```
 
 On the page, a hook of your own that answers an object literal made in render, or a context's value made so, is a

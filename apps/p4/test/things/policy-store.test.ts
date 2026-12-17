@@ -4,7 +4,9 @@
 // keepers' declarations resolve per id to the strongest layer with what its value runs (a value its kind's schema
 // refuses lists nothing); the report counts each kind's restriction and says what came of each entry (by its escaped
 // pointer), and an allow or deny on a kind whose things run nothing is a problem told its owners; the report is built
-// again only when the compile or the kinds change. A workspace kind's facts go with its registration.
+// again only when the compile or the kinds change, and an entry on an interface its owner lets no policy restrict is
+// not applied whatever implements it. An interface binds while its owner isn't registered (fail closed). A workspace
+// kind's facts go with its registration.
 
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
@@ -12,7 +14,7 @@ import { beforeEach, describe, it } from "node:test";
 import { type KindName, obj, str, type TableItem, type WorkspaceId } from "@earendil-works/p4/v1";
 import type { ConfigState, KeptDeclaration, LayerRead } from "@earendil-works/p4/v1/server";
 import type { AdminPiConfig, PiConfig } from "../../src/config/pi-config.ts";
-import type { KindHook, RegisteredKind } from "../../src/things/contract.server.ts";
+import type { InterfaceEntry, KindHook, RegisteredKind } from "../../src/things/contract.server.ts";
 import { derivedId } from "../../src/things/keyed-make.ts";
 import type { KindFacts } from "../../src/things/kind-facts.ts";
 import { policySlice, sameSlice } from "../../src/things/policy.ts";
@@ -71,6 +73,13 @@ let kinds: Map<KindName, TableItem<RegisteredKind>>;
 /** The provider kind's facts as registered now (the registration's one facts object). */
 const PROVIDER_FACTS = () => kinds.get(PROVIDER.kind)!.value.policy;
 let declarations: KeptDeclaration[];
+let interfaces: Map<KindName, TableItem<InterfaceEntry>>;
+
+/** Interface `name`'s owner, its kinds restrictable or not. */
+const owner = (name: string, restrict: boolean): [KindName, TableItem<InterfaceEntry>] => [
+	name as KindName,
+	{ value: { name: name as KindName, versions: [], restrict }, plugin: "test" },
+];
 let policy: InstalledPolicy;
 
 /** No workspace kinds registered: one map, as a registry's value is until it changes. */
@@ -84,15 +93,18 @@ beforeEach(() => {
 	]);
 	declarations = [];
 	workspaceKinds = NO_WORKSPACE_KINDS;
+	interfaces = new Map([owner("pi.test.connection", true)]);
 	policy = new InstalledPolicy({
 		home: "/home/ana",
 		pi: () => PI,
 		kinds: () => kinds,
 		workspaceKinds: () => workspaceKinds,
 		hooks: () => new Map([[SERVER.kind, SERVER_HOOKS]]),
+		interfaces: () => interfaces,
 		declarations: () => declarations,
 		keeps: () => [],
 		recorded: () => [],
+		seed: () => undefined,
 	});
 });
 
@@ -129,6 +141,43 @@ describe("installing a config state", () => {
 		assert.ok(
 			sameSlice(policySlice(second, PROVIDER_FACTS()), policySlice(policy.now!, PROVIDER_FACTS())),
 			"an unchanged kind's policy keeps its object though no reader asked at the install",
+		);
+	});
+
+	it("compiles again when an interface's owner says its kinds may no longer be restricted", () => {
+		policy.config(state(1, { kinds: { "pi.test.connection": { make: "none" } } }));
+		assert.equal(policy.now?.compiled.of(PROVIDER_FACTS())?.make.rule, "none");
+		interfaces = new Map([owner("pi.test.connection", false)]);
+		const change = policy.interfacesChanged()!;
+		assert.deepEqual([...change.kinds], [PROVIDER.kind], "the interface's kinds are judged again");
+		assert.equal(policy.now?.compiled.of(PROVIDER_FACTS())?.make.rule, "kind");
+		assert.equal(
+			policy.entries().find(({ at }) => at === "/kinds/pi.test.connection/make")?.status,
+			"not-applied",
+			"an entry for an interface that can't be restricted isn't applied",
+		);
+	});
+
+	it("keeps an interface's entry binding while its owner isn't registered (reloading, or off): fail closed", () => {
+		interfaces = new Map();
+		policy.config(state(1, { kinds: { "pi.test.connection": { make: "none" } } }));
+		assert.equal(
+			policy.now?.compiled.of(PROVIDER_FACTS())?.make.rule,
+			"none",
+			"an interface bound while its owner is away",
+		);
+	});
+
+	it("reports an entry on an interface that can't be restricted as not applied, its kinds all seeded too", () => {
+		const seeded = registered({ ...PROVIDER, seeded: true });
+		kinds = new Map([[PROVIDER.kind, seeded]]);
+		interfaces = new Map([owner("pi.test.connection", false)]);
+		policy.config(state(1, { kinds: { "pi.test.connection": { make: "none" } } }));
+		const entry = policy.entries().find(({ at }) => at === "/kinds/pi.test.connection/make");
+		assert.deepEqual(
+			[entry?.status, entry?.text],
+			["not-applied", "this interface can't be restricted"],
+			"an entry on an unrestrictable interface reported not applied",
 		);
 	});
 

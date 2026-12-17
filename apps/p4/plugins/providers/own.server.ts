@@ -48,6 +48,7 @@ import {
 	ProviderTypeId,
 	RequestAuth,
 	SignInMethod,
+	TypedModelInfo,
 } from "./contract.ts";
 import { ModelRows } from "./model-rows.ts";
 import { providersPlugin } from "./plugin.ts";
@@ -68,8 +69,8 @@ export const Route = obj({
 export type Route = Static<typeof Route>;
 
 /**
- * Where a model provider's key comes from when no file declares one: Secrets (`secret`, a sign-in or the login
- * import's copy), an owner's `"$NAME"` or `"!command"` key value (`config-value`), or nowhere (`none`).
+ * Where a model provider's key comes from when no models.json entry declares one: Secrets (`secret`, a sign-in), an
+ * owner's `"$NAME"` or `"!command"` key value (`config-value`), or nowhere (`none`).
  */
 export const KeyFrom = oneOf("secret", "config-value", "none");
 
@@ -124,6 +125,8 @@ export const ModelProviderRow = obj({
 	keyFrom: KeyFrom,
 	keyVariables: arr(str()),
 	keyCommand: bool(),
+	/** The digest of an owner's key value's text (`""`: none), what its own catalog is bound to; never the text. */
+	keyDigest: str(),
 	/** The route its stored credential was signed in for (absent: the default route). */
 	signedFor: opt(Route),
 });
@@ -152,19 +155,26 @@ export type ProviderSignIn = Static<typeof ProviderSignInInput>;
  * A model provider's login as a restore carries it (`ModelProviderStore.logins`): its thing, its pi-ai provider and its
  * credential, plaintext (pi-ai's, JSON).
  */
-export const CarriedLogin = obj({ provider: ProviderId, providerType: ProviderTypeId, credential: unknown() });
+export const CarriedLogin = obj({
+	provider: ProviderId,
+	providerType: ProviderTypeId,
+	credential: unknown(),
+	/** The route it was signed in for (absent: the default route). */
+	signedFor: opt(Route),
+});
 
 /** A model provider's login as a restore carries it (see `CarriedLogin`). */
 export type CarriedLogin = Static<typeof CarriedLogin>;
 
 /**
  * Where a carried login goes on a restored Pi (`ModelProviderStore.placeOf`): a model provider of its provider type that
- * holds it already (`holds`), one of that type whose credential can't be used (`signInAgain`: the carried login goes
- * there), or none (`none`: a new model provider gets it).
+ * holds it already (`holds`), one of that type whose stored credential can't be used and whose route is the login's
+ * (`signInAgain`: the carried login goes there, signed in at its configuration's `revision`), or none (`none`: a new
+ * model provider gets it, only for a login of the default route).
  */
 export const LoginPlace = union([
 	obj({ kind: lit("holds"), provider: ProviderId }),
-	obj({ kind: lit("signInAgain"), provider: ProviderId }),
+	obj({ kind: lit("signInAgain"), provider: ProviderId, revision: ConfigRevision }),
 	obj({ kind: lit("none") }),
 ]);
 
@@ -172,14 +182,17 @@ export const LoginPlace = union([
 export type LoginPlace = Static<typeof LoginPlace>;
 
 /**
- * Every built-in model provider, keyed by thing id: its Secrets token, model ids, and its request auth, refreshed here
+ * Every model provider of this plugin's kinds (a built-in kind's, a compatible endpoint), keyed by thing id: its Secrets token, model ids, and its request auth, refreshed here
  * and only here. Server code of this plugin only: it checks no caller (the things layer admits them).
  */
 export const ModelProviderStore = providersPlugin.local("model-providers", {
 	// 14: no logins following a variable: no `notFollowed`, `following`, `keyChanged` or `setNotFollowed`, no row
 	// `source`. 15: kept providers, `createKept` and `settleKept`. 16: `authorize` only without a configuration,
-	// `catalogAuth` with its key source, `saveCatalog` bound to it.
-	version: 16,
+	// `catalogAuth` with its key source, `saveCatalog` bound to it. 17: a carried login's route (`logins`, `placeOf`,
+	// `LoginPlace.signInAgain`'s revision). 18: `request`'s `modelRevision`, checked in its turn. 19: `request` bound
+	// to its model's revision alone, resolving from the configuration now. 20: a row's `keyDigest`; a catalog bound to
+	// its key's identity, kept across a restart while that is the key.
+	version: 20,
 	params: {},
 	members: {
 		/**
@@ -312,13 +325,14 @@ export const ModelProviderStore = providersPlugin.local("model-providers", {
 			obj({ auth: RequestAuth, keySource: str(), destination: opt(str()) }),
 		),
 		/**
-		 * One request's auth for model `model` of model provider `provider` at configuration revision `revision`: its key
-		 * (a stored credential, an owner's key value resolved now), its configured headers (the provider's, then the
-		 * model's) and `Authorization` when `authHeader`. Refused `pi.providers.stale` when the configuration is at
-		 * another revision before or after the key was resolved; resolved once more when only the key changed meanwhile
-		 * (then `pi.providers.key-switched`). One request at a time per provider, everything it waits on within one budget.
+		 * One request's auth for model `model` of model provider `provider`, bound to its definition's revision
+		 * `modelRevision`: its key (a stored credential, an owner's or a file's key value resolved now), its configured
+		 * headers (the provider's, then the model's) and `Authorization` when `authHeader`, from the configuration now.
+		 * Refused `pi.providers.stale` when the model's definition is at another revision when its turn comes; resolved
+		 * once more when the configuration or the key moved during the resolution (a wait ending at once), then
+		 * `pi.providers.key-switched`. One request at a time per provider, everything it waits on within one budget.
 		 */
-		request: method(obj({ provider: ProviderId, model: ModelId, revision: ConfigRevision }), RequestAuth),
+		request: method(obj({ provider: ProviderId, model: ModelId, modelRevision: str({ max: 64 }) }), RequestAuth),
 		/**
 		 * Saves model provider `provider`'s own catalog while its key source is still `token` (`catalogAuth`'s
 		 * `keySource`); answers whether it did.
@@ -335,16 +349,20 @@ export const ModelProviderStore = providersPlugin.local("model-providers", {
 		logins: method(obj({ among: arr(ProviderId) }), arr(CarriedLogin)),
 		/**
 		 * Where a carried login of `providerType` goes among model providers `among` on this Pi, a restored one (see
-		 * `LoginPlace`): one already holding it first, then the first whose credential can't be used. A working model
-		 * provider with another credential is never chosen: a new one is made.
+		 * `LoginPlace`): one already holding it first, then the first whose stored credential can't be used and whose route
+		 * is the login's. A working model provider with another key (a credential, an owner's key value), a kept one
+		 * and one of another route are never chosen.
 		 */
-		placeOf: method(obj({ providerType: ProviderTypeId, credential: unknown(), among: arr(ProviderId) }), LoginPlace),
+		placeOf: method(
+			obj({ providerType: ProviderTypeId, credential: unknown(), signedFor: opt(Route), among: arr(ProviderId) }),
+			LoginPlace,
+		),
 	},
 });
 
 /**
  * The login shell's variables the model providers' keys and headers read, as last read (`provider-variables.ts`):
- * those of owners' key and header values. `read` answers `names`' values now (`values`,
+ * those of owners' key and header values and of the models.json entries in force. `read` answers `names`' values now (`values`,
  * memory only), the ones unset or empty (`missing`) and the ones whose changes can't be read now (`stopped`), waiting
  * while one was not read yet since it was named, until the caller's context ends. Server code of this plugin only.
  */
@@ -357,12 +375,13 @@ export const ProviderVariables = providersPlugin.local("provider-variables", {
 });
 
 /**
- * A provider's catalog's models: none (no plugin contributes the provider), listed (each model, pi-ai's `Model`, with
- * its summary), or failed (`ModelCatalog`'s failed: its provider's module won't load).
+ * A provider's catalog's models: none (no plugin contributes the provider), listed (each chat model, pi-ai's `Model`,
+ * with its summary; its image and classifier models apart, `typed`, pi-ai's definitions), or failed (`ModelCatalog`'s
+ * failed: its provider's module won't load).
  */
 export const ProviderCatalogModels = union([
 	obj({ kind: lit("none") }),
-	obj({ kind: lit("listed"), models: arr(obj({ model: unknown(), info: ModelInfo })) }),
+	obj({ kind: lit("listed"), models: arr(obj({ model: unknown(), info: ModelInfo })), typed: arr(unknown()) }),
 	obj({ kind: lit("failed"), message: MessageSchema, details: str() }),
 ]);
 
@@ -370,8 +389,8 @@ export const ProviderCatalogModels = union([
 export type ProviderCatalogModels = Static<typeof ProviderCatalogModels>;
 
 /**
- * The chat models of pi-ai's provider `providerType`, the same for every account of it (`models`): none while no
- * plugin contributes the provider; listed: its models (pi-ai's shipped ones with pi.dev's newer catalog of it over
+ * The models of pi-ai's provider `providerType`, the same for every account of it (`models`): none while no
+ * plugin contributes the provider; listed: its chat models and apart its image and classifier models (pi-ai's shipped ones with pi.dev's newer catalog of it over
  * them, as given: read only), each with its summary; or failed while its provider's module won't load (told as data,
  * `ModelCatalog`'s failed: `message` in the reader's words, `details` the error's own text). Live once its provider's
  * load settled and its saved catalog was read; changes when a refresh brings another catalog. When pi.dev's catalog
@@ -383,8 +402,8 @@ export type ProviderCatalogModels = Static<typeof ProviderCatalogModels>;
  * only (`provider-catalog.ts`).
  */
 export const ProviderCatalog = providersPlugin.local("provider-catalog", {
-	// `catalogAt`: which pi.dev catalog the models are, for an account's own catalog built from it.
-	version: 2,
+	// `catalogAt`: which pi.dev catalog the models are, for an account's own catalog built from it. 3: `typed`.
+	version: 3,
 	params: { providerType: ProviderTypeId },
 	members: {
 		models: ProviderCatalogModels,
@@ -398,21 +417,23 @@ export const ProviderCatalog = providersPlugin.local("provider-catalog", {
  * Model provider `provider`'s account at pi-ai's provider `providerType` (its kind's), the same for every holder: its
  * account's models as summaries (`rows`, the rows its `models` list reads: its provider's catalog cut to its account,
  * `ProviderCatalog`, composed with its configuration in pi's order, `compose.ts`; none while it has no row of that
- * provider, its provider is gone or can't be loaded), whether they can be listed (`catalog`: failed while its
+ * provider, its provider is gone or can't be loaded), its image and classifier models (`typed`: its catalog's, never in
+ * `rows`), whether they can be listed (`catalog`: failed while its
  * provider's module won't load or its configuration doesn't compose), when they were last refreshed (`refreshedAt`)
  * and a Refresh now (`refresh`; an OpenRouter or Radius login's own catalog once it has one, `account-catalog.ts`, else
  * its provider's), one of them as pi-ai's definition (plain JSON; `null`: it has no such model), the same with its
  * revision and the configuration revision it was composed from (`bound`: a uuidv7 per composed model, what a request
- * is authorized for), one model's fields with its catalog's (`model`, for Settings), and which composition the
+ * is authorized for; both of a chat or a typed model), one chat model's fields with its catalog's (`model`, for Settings), and which composition the
  * definitions are (`defined`: a uuidv7 per composed list, so a worker fetches the models in use again). Live once its
  * provider's catalog is.
  */
 export const ModelProviderAccount = providersPlugin.local("model-provider-account", {
-	// Its models composed with its configuration: `bound`, `model` and `defined`.
-	version: 4,
+	// Its models composed with its configuration: `bound`, `model` and `defined`. 5: `typed`.
+	version: 5,
 	params: { provider: ProviderId, providerType: ProviderTypeId },
 	members: {
 		rows: ModelRows,
+		typed: arr(TypedModelInfo),
 		catalog: ModelCatalog,
 		refreshedAt: ModelsRefreshedAt,
 		defined: str(),

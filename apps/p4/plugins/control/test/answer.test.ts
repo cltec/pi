@@ -1,15 +1,23 @@
-// The control plugin's answer to `apply` (`answer.ts`): the apply's record as it is, and the lines `p4 apply` prints from
-// it: one per host, each failure's lines indented under its host, the step that stopped the apply, the base files that
-// need a restart and a base not compared; and the restart tool's text, with the starts that died before the new server
-// served; a plugin source answer's lines and whether it failed (`sourceAnswer`: a refusal, a failure, a pending outcome,
-// an owed rollout, a failing host or a stopped step fail; listed already doesn't).
+// The control plugin's answer to `apply` (`answer.ts`): the apply's record as it is, and the lines `p4 apply` prints
+// from it: one per host (each failed plugin as the server names it, `name (path)`), each failure's lines indented under
+// its host, the step that stopped the apply, the base files that need a restart and a base not compared; and the
+// restart tool's text, with the starts that died before the new server served; a plugin source answer's lines and
+// whether it failed (`sourceAnswer`: a refusal, a failure, a pending outcome, an owed rollout, a failing host or a
+// stopped step fail, and an install's requirement switch refused or owed; listed already doesn't, nor a host that
+// stopped during the rollout: `recordFailed` and `outcomeUnsettled`, the contract's one rule the page reads too).
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { ApplyRecord, PluginSourceKey } from "@earendil-works/p4/v1";
+import type { ApplyRecord, ChangeAnswer, PluginSourceKey, SourceOutcome } from "@earendil-works/p4/v1";
 import { ids } from "@earendil-works/p4/v1/testing";
 import { applyAnswer, restartedText, sourceAnswer, sourceRowLines } from "../answer.ts";
-import type { InstallAnswer, SourceRow, SourcesChanged } from "../contract.ts";
+import {
+	type InstallAnswer,
+	outcomeUnsettled,
+	recordFailed,
+	type SourceRow,
+	type SourcesChanged,
+} from "../contract.ts";
 
 /** A record with `fields` over one that rolled out nothing and needs nothing. */
 function recordWith(fields: Partial<ApplyRecord>): ApplyRecord {
@@ -62,6 +70,28 @@ describe("the apply's answer", () => {
 				"    unavailable: runner: exited (code 1)",
 			],
 		});
+	});
+
+	it("names each failed plugin as the server names it: its manifest's name beside its Chord name", () => {
+		const record = recordWith({
+			steps: [
+				{
+					name: "server",
+					hosts: [
+						{
+							kind: "reloaded",
+							host: "server",
+							failed: [{ plugin: ids.pluginPath("probe"), lines: ["broken"] }],
+						},
+					],
+				},
+			],
+		});
+		const named = (plugin: string) => `acme.${plugin} (${plugin})`;
+		assert.deepEqual(applyAnswer(record, "p4 restart", named).lines, [
+			"server  server  failed: acme.probe (probe)",
+			"    broken",
+		]);
 	});
 
 	it("names the step that stopped the apply, with its error's lines", () => {
@@ -162,6 +192,77 @@ describe("a plugin source answer", () => {
 		assert.equal(of({ sources: [{ source, label: "x", outcome: { kind: "pending", why: "restart" } }] }), true);
 		assert.equal(of({ rollout: { kind: "owed", record: null, why: "a host failed" } }), true);
 		assert.equal(of({ rollout: { kind: "applied", record: failedHost } }), true);
+	});
+
+	// Opus, ERNDL-1737 final review (should): the page counted a stopped host as failed, the command and tools didn't.
+	it("passes a rollout one of whose hosts stopped during it: the one rule every surface reads", () => {
+		const stopped = recordWith({
+			steps: [{ name: "workers", hosts: [{ kind: "stopped", host: "session:1" }] }],
+		});
+		assert.equal(recordFailed(stopped), false);
+		const answer: SourcesChanged = {
+			kind: "changed",
+			sources: [{ source, label: "npm:@acme/polls", outcome: { kind: "removed" } }],
+			neededBy: [],
+			rollout: { kind: "applied", record: stopped },
+			restartNeeded: false,
+		};
+		assert.equal(sourceAnswer(answer, "p4 restart").failed, false);
+		assert.deepEqual(
+			(["installed", "updated", "removed", "retried", "pending", "refused", "failed"] as const).filter((kind) =>
+				outcomeUnsettled({ kind, why: "x", artifact: v12, from: v12, to: v12 } as SourceOutcome),
+			),
+			["pending", "refused", "failed"],
+		);
+	});
+
+	// Opus, ERNDL-1737 5a/5b review (M2): a refused requirement switch passed as success.
+	it("fails an install whose switch turning its requirements on was refused or owed, saying why", () => {
+		const installed = (switched: ChangeAnswer | null) =>
+			sourceAnswer(
+				{
+					kind: "installed",
+					source,
+					label: "npm:@acme/polls",
+					outcome: { kind: "installed", artifact: v12 },
+					plugins: [ids.plugin("acme.polls")],
+					rollout: { kind: "applied", record: null },
+					switched,
+					restartNeeded: false,
+				},
+				"p4 restart",
+			);
+		assert.deepEqual(
+			installed({ kind: "refused", refusals: [{ kind: "also", off: [], on: [ids.plugin("pi.files")] }] }),
+			{
+				lines: ["installed npm:@acme/polls 1.2.0", "not turned on: they need pi.files on too"],
+				failed: true,
+			},
+		);
+		const owed = installed({
+			kind: "owed",
+			switched: [{ plugin: ids.plugin("acme.base"), on: true }],
+			sources: [],
+			record: null,
+			why: "a host failed",
+		});
+		assert.equal(owed.failed, true);
+		assert.ok(owed.lines.includes("not turned on everywhere yet: a host failed (Apply, or the same switch again)"));
+		const delivered = installed({
+			kind: "delivered",
+			switched: [{ plugin: ids.plugin("acme.base"), on: true }],
+			sources: [],
+			record: null,
+		});
+		assert.deepEqual(delivered, { lines: ["installed npm:@acme/polls 1.2.0", "acme.base  on"], failed: false });
+	});
+
+	it("says an update that found nothing newer changed nothing, and doesn't fail", () => {
+		const answer = sourceAnswer(
+			{ kind: "changed", sources: [], neededBy: [], rollout: { kind: "none" }, restartNeeded: false },
+			"p4 restart",
+		);
+		assert.deepEqual(answer, { lines: ["nothing to update"], failed: false });
 	});
 
 	it("names the plugins needing a removed one", () => {

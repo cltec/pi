@@ -13,7 +13,8 @@ They aren't installed: copy one into a plugin root (its own repository: one plug
 without dependencies), or into `apps/p4/plugins/<name>/` (fixing its relative test imports), and rename. Every name they
 declare is their plugin name's (`acme.counter`, `acme.tally`, `acme.team`, `acme.gauge`, `acme.ops`), made by their
 maker in `plugin.ts` (`counterPlugin`, `tallyPlugin`, `teamPlugin`, `gaugePlugin`; [target-api.md](target-api.md)
-§2 "Names"): rename it in `plugin(...)` when you copy one. Or start from `p4 plugin new` (planned), which writes
+§2 "Names"): when you copy one, rename it in `plugin(...)` and in `plugin.json`'s `name` alike (`p4 plugin check`
+refuses a maker naming another plugin than its manifest). Or start from `p4 plugin new`, which writes
 `rc-counter` renamed for your plugin into a repository of its own ([writing-plugins.md](writing-plugins.md)).
 
 ---
@@ -23,10 +24,12 @@ maker in `plugin.ts` (`counterPlugin`, `tallyPlugin`, `teamPlugin`, `gaugePlugin
 ### I want the smallest plugin: a counter
 
 A kind whose thing holds a number, a view showing it with a "+1", Read for whoever sees it and Write to add one:
-nothing else (no Settings part, agent tool, route, event or later version). Five files and one test:
+nothing else (no Settings part, agent tool, route, event or later version). Seven files and one test:
 
 ```text
 rc-counter/
+  plugin.json      the manifest: its name `acme.counter`, version, title, description, icon (plugins.md §1)
+  README.md        what it is, for whoever installs it (the plugin's view reads it)
   plugin.ts        the maker of its names (`plugin("acme.counter")`): its own module, so contract.ts and messages.ts
                    both import it without a cycle
   messages.ts      the texts people read: the ticks' labels, the kind's and view's titles, the button
@@ -632,8 +635,10 @@ See: target [§3](target-api.md#3-things-definething),
 
 ### I want my kind to be restrictable by an admin
 
-Device policy (`/etc/pi/pi.json`'s `kinds`) binds a kind only when its server says it may. For `make` alone (no more
-of these made, the existing ones blocked):
+An entry of device policy (`/etc/pi/pi.json`'s `kinds`) naming a kind applies only when its server says it may; an
+entry naming an interface its owner lets policy restrict (`thingInterface(host, Face, { restrict: true })`) also
+binds the kinds implementing it that don't (seeded ones excepted). For `make` alone (no
+more of these made, the existing ones blocked):
 
 ```ts
 thingServer(host, ModelProviderKind, { policy: { restrict: {} }, implement: ... });
@@ -659,13 +664,70 @@ thingServer(host, ServerKind, {
 - A change of what a thing runs after its make goes through one write: `Things.markRuns`, the document's write with
   `writeBlock` in its `tx.check`, then `Things.settleRuns` with what committed (target §4, "What a thing runs").
 - A blocked thing gives no answer anywhere, server code included: nothing to check in its methods. A connection kept
-  open holds `ThingBlocks { thing, kind }` and runs an attempt only while `runBlock(judged, captured)` admits it.
+  open holds `ThingBlocks { thing, kind }` and runs an attempt only while its `block` is `null`; a runs kind's, only
+  while `runBlock(judged, captured)` admits what the attempt captured.
 - Seeded kinds and workspace kinds can't be restricted; an entry naming one is reported, never applied.
 
 Test: `test/things/policy-answers.test.ts` (a blocked thing, a registration change, what follows a judgement),
 `test/things/runs-facts.test.ts` (the mark and the settle).
 
 See: target [§4](target-api.md), "Device policy: a kind an admin may restrict".
+
+### I want my seeded kind to take values from pi.json
+
+A seeded kind's thing (one per Pi, `seed`) may take its fields' values from the config files, `pi.json`'s
+`kinds["<kind>"].value`, and a layer may lock them (`"lock": true`). The kind says which fields, their stored form,
+how to read and write them; the things layer pushes each field when the file's value changes (a person's later change
+stands until then) and keeps a lock (target §4, "Device policy: a seeded kind's values and locks"):
+
+```jsonc
+// ~/.config/pi/server/default/pi.json
+{ "kinds": { "pi.tools.coding": { "value": { "disabled": ["bash"] }, "lock": true } } }
+```
+
+```ts
+// tools/server.ts (shortened)
+thingServer(host, CodingToolsKind, {
+  implement: ...,
+  policy: {
+    value: {
+      fields: { disabled: Disabled },                            // the stored form
+      // file: { … }                                             // the file's form where it differs (a thing by key)
+      convert: async (_thing, { disabled }) => {                 // per field: converted, leftOut (why) or waiting
+        if (disabled === undefined) return {};
+        if (disabled.kind === "invalid") return { disabled: { kind: "leftOut", why: disabled.why } };
+        return { disabled: { kind: "converted", value: inKindOrder(disabled.value as CodingTool[]) } };
+      },
+      read: async (thing, ctx) => ({ disabled: await storedDisabled(thing, ctx) }),
+      apply: async (thing, { disabled }, ctx) => {               // through the kind's own store writes
+        if (disabled === undefined) return {};
+        await (await ctx.get(CodingToolsStore, {})).set({ codingTools: thing, disabled: [...disabled] }, ctx);
+        return { disabled: { kind: "written" } };
+      },
+    },
+    lock: { withholds: ["edit"] },                               // ticks taken out of every rung while in force
+  },
+});
+```
+
+- **Every store write of a value field checks the lock in its commit**, with the field's value before and after:
+  `tx.check(() => checkLocks(policy, Kind.name, thing, [{ field, from, to }]))`, `policy = policySnapshot(self)`
+  declared in the store's factory. A document write moves to `self.tx` + `tx.draft` to read `from`.
+- **`apply` never waits on an effect the same lock gates** (a pass, an upload): it writes the switch and answers.
+- **Reasons of your own** (a `leftOut` or `failed` with your plugin's message): hand over your `messages` in
+  `policy.value` (`messages,`), so `p4 config` and agents read them in words, not as keys.
+- **Effects follow the lock:** an effect acting on the stored values runs only while `effectsOpen(self, Kind.name)` is
+  open and stops when it closes (backup's uploads, Radius's sync and link).
+- **The page:** a field a lock fixes is read only on the kind's Settings part, `useLockedFields(Kind.name, thing)`,
+  with the lock's words (`thingsMessages`' `policyLocked`); the things plugin draws the 🔒 line on the seed itself.
+- `lock.withholds` non-empty is a whole-switch lock (every field fixed); empty, only the fields the files set. A kind
+  that takes values but no lock (session defaults) leaves `lock` out.
+
+Test: `test/things/policy-push.test.ts` (pushes, locks, records and removals through a real config reader), your
+kind's `policy.value` hooks through `valueHooksOf` (`test/things/kind-server.ts`), and a lock through the real file
+(`lockedOn`, `heldClosedOn`).
+
+See: target [§4](target-api.md), "Device policy: a seeded kind's values and locks"; [plugins.md](plugins.md) §3.
 
 ### I want to tell holders something happened: events
 
@@ -1086,8 +1148,8 @@ self.contribute(SessionParts, [
 ```
 
 - `header` items show in the session's header, every plugin's, in plugin order. Each `side` entry is offered in the
-  "+" menu after each pane's tabs (on a phone, the "+" chip after the strip's views; one with one tab only while it
-  isn't open) and opens as a view of the session's area as its placement says, from the pane whose "+" the person
+  "+" menu after each pane's tabs (on a phone the "+" opens a bottom sheet after the strip's tabs). An entry with one
+  tab is offered only while it isn't open. A pick opens a view as its placement says, from the pane whose "+" the person
   used (below it, or beside it: a tab of the pane right of it, else a new pane to its right), else from the transcript, or wherever the person drags it. An entry that only opens at something (the File pane, at a file)
   takes `opens: "open"`: not in the menu; `placement` `"below"` opens it the first time under the transcript,
   `"grouped"` with its own other tabs, else in a pane of its own right beside the transcript. `tabs: "each"` gives it a tab per piece (the File pane: a tab per file, titled by
@@ -1101,8 +1163,8 @@ self.contribute(SessionParts, [
 - To open it from inside the session (a tool card's "open beside"): `useSessionSide()?.open(FilesPane, spot)`, or a
   thing by its id: `useSessionSide()?.open(thing)`; `{ focus: false }` places it without moving the person's focus;
   `{ pending: true }` opens it as the area's pending tab (in italics, as a code editor's preview tab): the next pending
-  open takes its place, in place while it is shown, until the person keeps it with a double-click on its tab (a double
-  tap on its chip). The Files pane opens a tapped file so, and a double-clicked one kept. The pending tab is the pane
+  open takes its place, in place while it is shown, until the person keeps it with a double-click or double tap
+  on its tab. The Files pane opens a tapped file so, and a double-clicked one kept. The pending tab is the pane
   grid's own (`PaneGroup.pending` in its tree): any host of `PaneLayout` opens one with `openPending` (`/v1/web/layout`)
   and the grid draws and keeps it.
   `useSessionSide()` is `undefined` where a session shows without an area (its own view, a hosted view): offer
@@ -1116,36 +1178,33 @@ See: target [§18](target-api.md#18-reusing-built-ins) (`SessionParts`),
 
 ### I want files of a type shown my way
 
-A file shows (the File pane, a tool card's preview) by every viewer listing its extension. Add yours from your web
-facet with `fileViewer` (`/v1/web/files`); your component draws inside the card's media and reports how it stands:
+A file shows in the File pane by every viewer listing its extension. Add yours from your web facet with `fileViewer`
+(`/v1/web/files`); your component draws the file in the pane and reports how it stands:
 
 ```tsx
 // md/web.tsx
 fileViewer(self, {
 	viewer: mdPlugin.id("rendered"), title: messages.message("rendered"), extensions: ["md", "markdown"],
-	holds: "text", // the text viewer stays a tab after yours; "bytes" leaves it out
-	previews: true, // a tool card's file shows in place by it; false where the card holds its text already
-	component: ({ file, place, onStatus }) => { /* file.text(ctx), file.url("once", ctx); onStatus({ kind: "shown" }) */ },
+	holds: "text", // the text viewer stays a choice after yours; "bytes" leaves it out
+	component: ({ file, onStatus }) => { /* file.text(ctx), file.url("once", ctx); onStatus({ kind: "shown" }) */ },
 });
 ```
 
-- The viewers listing an extension are the card's tabs, in plugin order; the first shows at the start.
-- `onStatus`: nothing reported is loading (the card's placeholder); `{ kind: "shown" }` shows your media;
+- The viewers listing an extension are the choices of the pane's viewers menu, in plugin order; the first shows at the
+  start.
+- `onStatus`: nothing reported is loading (the pane says so); `{ kind: "shown" }` shows your media;
   `{ kind: "failed", text }` says `text` in its place. Your component stays mounted through all three.
 - Read through `file`: `text(ctx)` (the text up to `Files.read`'s limit), `url(lasts, ctx)` (a download address:
   `"once"` for a fetch, `"day"` for a player's ranged reads), `page(ctx)` (an HTML file as a sandboxed page). The page's
   CSP is the page's: a blob URL shows in an `img`, a frame or a player; anything else a plugin's own `Http` `csp`.
-- `place` is `"pane"` (the File pane: the whole file, flat, no card around it) or `"inline"` (a card, cut to its
-  height).
 - A file type your plugin knows (its extension's MIME type):
   `fileTypes(self, [{ extension: "rs", type: "text/x-rust" }])` (`/v1/files`), from your page facet for the File
   pane's foot and from your server facet for the download route's type. A download stays an attachment (never shown
   on Pi's origin), so a type makes nothing run; how a file shows is your viewer's.
-- `FilePreview { session, path }` shows a file in place by its viewers (nothing for a file only the text viewer
-  shows); the transcript's `PathChip { path }` is its chip, opening it in the File pane's pending tab (a folder's, its
+- The transcript's `PathChip { path }` is a file's chip, opening it in the File pane's pending tab (a folder's, its
   label ending in a slash, in the Files pane).
 
-See: target [§18](target-api.md#18-reusing-built-ins) (`FileViewers`, `FilePreview`).
+See: target [§18](target-api.md#18-reusing-built-ins) (`FileViewers`, `FilePane`).
 
 ### I want another transcript or composer for every session
 
@@ -1244,8 +1303,9 @@ screens"](apps.md#settings-screens).
 A contribution to the coding app's registries (this recipe and the two after it) needs the coding plugin installed:
 on a Pi without it, it is reported (`registry_undeclared`) and ignored.
 
-The coding rail draws a row's icon and its line (its end: a count, a status, a time) from `CodingRailRows`
-(`/v1/web/coding`), one entry per kind, the first in plugin order winning a kind; without one, the kind's own icon and no line.
+The coding rail draws a row's icon, its line (its end's words: a count, a time) and its mark (a status) from
+`CodingRailRows` (`/v1/web/coding`), one entry per kind, the first in plugin order winning a kind; without one, the
+kind's own icon, no line and no mark.
 
 ```tsx
 // rc-team/coding.tsx
@@ -1254,8 +1314,12 @@ export const TEAM_ROWS: CodingRailRow = { kind: Team.name, icon: () => <GroupIco
 	self.contribute(CodingRailRows, [TEAM_ROWS]);
 ```
 
-- `icon` and `line` get `{ row }` (a `RailRow`: a workspace, or in the things view a thing); a thing kind's entry styles
-  its rows in the things view.
+- `icon`, `line` and `mark` get `{ row }` (a `RailRow`: a workspace, or in the things view a thing); a thing kind's
+  entry styles its rows in the things view.
+- `mark` draws at the row's end in the line's place while it draws something (the line then stays for assistive
+  technology alone), so the marks and lines of a level all end at one edge; no box is kept where it draws nothing. A
+  kind with a mark has no lead: its rows start with their name, as a
+  session's do; only a row that folds (a present place) keeps its fold as its lead.
 - A line that holds something holds per row while the row shows, for the rail's whole life: draw it from the row's own
   facts (a session's time is the coding plugin's own entry; the teams' line says "On the way" for a team the reader is
   only on the path through), never from a hold per row (a team's whole children list, to count it).
@@ -1264,11 +1328,15 @@ See: target [§20](target-api.md#20-writing-an-app-the-coding-app) ("The coding 
 
 ### I want a menu item on the coding rail's rows
 
-A row's menu (right click or ⋯; on a phone ⋯ only) is one flat list: the base items by the roles rules, your
-`CodingRailActions` (`/v1/web/coding`) among them by `order`, on the base items' scale: Archive 5, Open in 10, New 20,
-Rename 30, Move 40, Copy link 50, Share 60, Disable here 65, Settings 90, Delete… always last (70-89 is the usual
-place; a tie sits after the base item). Yours show on every row, or where `appliesTo` holds; a kind's own items go in
-its `CodingRailRows` entry's `actions`.
+Contribute your item to `CodingRailActions` (`/v1/web/coding`). It shows on every row unless you limit it with
+`appliesTo`. For a kind's own items, use `actions` in its `CodingRailRows` entry.
+
+Set `order` to place your item among the base items. The usual slots are 70-89. A tie puts your item after the
+base item. The roles rules decide which base items appear. Their slots are Pin or Unpin (sessions) 2, Open in 10,
+New 20, Rename 30, Move 40, Copy link 50, Share 60, Disable here 65 and Settings 90. Archive and Delete… always
+come last, apart from the other items because neither can be undone.
+
+On a desktop, open the row's menu with a right click, ⋯ or Shift+F10 on a focused row. On a phone, use ⋯ only.
 
 ```tsx
 // rc-team/coding.tsx
@@ -1292,9 +1360,12 @@ See: target [§20](target-api.md#20-writing-an-app-the-coding-app) ("The rail").
 
 ### I want my own group in the coding rail
 
-The rail draws the groups `CodingRailSections` (`/v1/web/coding`) holds, by `order`: Active is 10 and Places (the
-tree) 50, the coding plugin's own entries, so yours sits above, between or below them; a person who hides the tree leaves the
-rail to the other groups.
+Contribute your group to `CodingRailSections` (`/v1/web/coding`). The rail draws groups by `order`. The coding
+plugin gives Pinned order 10 and Places (the tree) order 50. Set `order` to put your group above, between or below
+those two.
+
+The rail draws `title` above your group even when the group draws nothing. If your group can be empty, omit `title`
+and draw the label yourself, as Pinned does. Draw nothing while the group is empty.
 
 ```tsx
 // rc-team/coding.tsx
@@ -1336,9 +1407,8 @@ export function Unavailable({ why }: { readonly why: string | undefined }) {
   refusal's words where the host gave some, else the base's `NotAvailable` (the words every host draws for unavailable),
   a failure's line (`ErrorLine`), so a failure never looks like no teams. The plugin says unavailable in one small
   component of its own (`Unavailable`), which its board, overview, sessions view and team rows draw too.
-- `model.level(held)` gives the level's rows as the rail draws them (the same objects while they stay, each with its
-  path from Pi): draw yours through `RailRowView` with the model, for the row look, the link (Opens with included) and
-  the menu.
+- `model.level(held)` gives all the level's rows, each with its path from Pi. Unchanged rows keep the same objects.
+  Pass each row and the model to `RailRowView` for the row's look, link (including Opens with) and menu.
 
 See: target [§20](target-api.md#20-writing-an-app-the-coding-app) ("The coding app's own registries", "The rail"),
 [apps.md "The rail's extension points"](apps.md#the-rails-extension-points).
@@ -2516,8 +2586,9 @@ See: target [§15](target-api.md#15-secrets-the-vault).
 
 ### I want to keep Pi's vault key in macOS Keychain
 
-When the Pi server itself runs on macOS, open **Settings → Things → Vault**, expand **Current vault**, choose
-**macOS Keychain**, and select **Migrate vault**. If macOS prompts for access, respond on the Mac that runs the server.
+When the Pi server itself runs on macOS, open **Settings → Things → Vault** and choose **macOS Keychain** under
+**Current vault**. Review the confirmation and select **Migrate vault**. To rotate the key in the same backend,
+choose the current vault and select **Rotate key**. If macOS prompts for access, respond on the Mac that runs the server.
 Opening Settings does not read the key. Pi creates a fresh key and moves the saved secrets without changing their
 bindings. If migration stops before the switch, you can resume or cancel it; after the switch, resume to move the
 remaining secrets.
@@ -3356,23 +3427,26 @@ import { TallyKind } from "./contract.ts";
 
 To let a person drag one of your things into a conversation (a row of your list onto its view: its composer takes it
 as the thing's chip), put its mention on the drag as the row's drag starts, with its address as the text other
-targets take (target §18, "Mentions on a drag"):
+targets take (target §18, "Mentions on a drag"): at the Pi's public origin once the page knows it (`usePublicHref`,
+read once in the list and handed to its rows), the page's own address meanwhile, so the drag is never held back:
 
 ```tsx
 // rc-tally/tally-row.tsx (a row of your list)
 import { mentionPart, thingMentionType } from "@earendil-works/p4/v1/mentions";
-import { useLinks } from "@earendil-works/p4/v1/web";
+import { useLinks, usePublicHref } from "@earendil-works/p4/v1/web";
 import { dragMentions } from "@earendil-works/p4/v1/web/mentions";
 import { TallyKind } from "./contract.ts";
 
   const links = useLinks();
+  const publicHref = usePublicHref(); // the list's, handed to its rows: undefined until the Pi's origin is known
   // …
   <li
     draggable
     onDragStart={(event) => {
       const target = { kind: "thing", workspace, thing: row.thing } as const;
       const mention = mentionPart(thingMentionType(TallyKind), { workspace, thing: row.thing }, row.name);
-      const address = new URL(links.href(target), location.href).href;
+      const href = links.href(target);
+      const address = publicHref?.(href) ?? new URL(href, location.href).href;
       // `from`: the workspace the drag starts in (where a mention's bytes are read, `DraggedMentions`).
       dragMentions(event.dataTransfer, { from: workspace, mentions: [mention] }, address);
       event.dataTransfer.setData("text/uri-list", address);

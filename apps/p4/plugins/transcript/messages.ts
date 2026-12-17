@@ -69,6 +69,9 @@ export const messages = transcriptPlugin.messages({
 		handoff: "Context handed off",
 		reset: "New context",
 		compacting: "Compacting context…",
+		/** A running compaction's marker's one control, and its accessible name. */
+		cancelCompaction: "Cancel",
+		cancelCompactionLabel: "Cancel compaction",
 		stopped: "Stopped",
 		answerFailed: "The answer failed",
 		runFailed: "The run ended without an answer",
@@ -210,6 +213,11 @@ export const messages = transcriptPlugin.messages({
 				? `${failed[0]?.name} didn't upload: ${sentence(failed[0]?.why ?? "")}`
 				: `${failed.length} files didn't upload: ${failed.map(({ name, why }) => `${name} (${why})`).join(", ")}.`,
 		retry: "Retry",
+		/**
+		 * A failed upload's Retry once where it went is gone (its part left, another plugin gives a part of that name, or
+		 * another part attaches now).
+		 */
+		retryGone: "where it was uploading is no longer available here; attach it again",
 		/** A send holding uploads the code before a reload of the plugin started, still under way: it didn't go. */
 		uploadStranded: (names: readonly string[]) =>
 			names.length === 1

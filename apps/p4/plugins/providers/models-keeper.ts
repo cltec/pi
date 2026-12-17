@@ -29,7 +29,6 @@ import { ModelProviderTypes } from "./contract.server.ts";
 import {
 	BUILT_IN_MODEL_PROVIDERS,
 	BUILT_IN_PROVIDERS,
-	builtInKindOf,
 	CompatibleKind,
 	type ProviderId,
 	type ProviderTypeId,
@@ -39,7 +38,8 @@ import { ModelsFile } from "./models-file.ts";
 import type { FileProviderValue, ModelsFileValue } from "./models-file-schema.ts";
 import { ModelProviderStore, ModelsKeeper } from "./own.server.ts";
 import { providersPlugin } from "./plugin.ts";
-import { apisOf, routeOf } from "./provider-config.ts";
+import { apisOf } from "./provider-apis.ts";
+import { routeOf } from "./provider-config.ts";
 
 /** Serves `ModelsKeeper` on `host`, and contributes its declarations to `KeptDeclarations`. */
 export function serveModelsKeeper(host: FacetHost<P4Principal>): void {
@@ -123,9 +123,12 @@ async function entryOf(
 	builtInCheck: (providerType: string) => Promise<CheckKind | undefined>,
 	update: EntryUpdate,
 ): Promise<LayerEntry> {
-	const BuiltIn = builtInKindOf(key);
+	// The built-in provider named `key` (its place in the list is its kind's): one walk of the list.
+	const at = BUILT_IN_PROVIDERS.findIndex(({ providerType }) => providerType === key);
+	const BuiltIn = at < 0 ? undefined : BUILT_IN_MODEL_PROVIDERS[at];
 	const kind = BuiltIn === undefined ? ({ kind: "compatible" } as const) : await builtInCheck(key);
-	if (kind === undefined) return { kind: "waiting", reason: "its provider can't be loaded now" };
+	if (kind === undefined)
+		return { kind: "waiting", reason: messages.in(undefined).render(messages.message("keeperWaiting")) };
 	const checked = checkConfig(kind, raw, { kind: "file", layer: read.layer, key });
 	if (checked.kind === "refused") {
 		return { kind: "refused", reason: messages.in(undefined).render(checked.reason) };
@@ -137,7 +140,7 @@ async function entryOf(
 			? keptEntry(CompatibleKind, { ...common, name: key })
 			: keptEntry(BuiltIn, {
 					...common,
-					name: BUILT_IN_PROVIDERS.find(({ providerType }) => providerType === key)!.name,
+					name: BUILT_IN_PROVIDERS[at]!.name,
 				});
 	return note === "" ? { kind: "entry", entry } : { kind: "entry", entry, note };
 }

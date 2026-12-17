@@ -22,7 +22,7 @@ npm ci --ignore-scripts && npm run hydrate:model-data && npm run build
 ```
 
 Start a Pi of its own (`--pi dev`) from the checkout's source, under its supervisor; `p4dev paths --pi dev` says where
-its files are (its config in `~/.config/pi/server/dev`; on macOS its data in `~/Library/Application Support/Pi/Pis/dev`,
+its files are (its config in `~/.config/pi/server/dev`; on macOS its data in `~/Library/Application Support/Pi/pis/dev`,
 on Linux in `~/.local/share/pi/pis/dev`):
 
 ```sh
@@ -33,10 +33,13 @@ p4dev start --pi dev        # prints its port and an owner link; plain `p4dev --
 `start` runs the server in the background under p4's supervisor (`src/supervisor.ts`): the Restart button and the
 agent's restart need it. `p4dev server --pi dev` runs it in the foreground instead, where a restart only stops it.
 `p4dev --pi dev` again prints a fresh owner link; `p4dev status --pi dev` says what runs; the log is
-`p4dev paths --pi dev`'s `log` (`~/Library/Logs/Pi/Pis/dev/logs/server.log` on macOS,
+`p4dev paths --pi dev`'s `log` (`~/Library/Logs/Pi/pis/dev/logs/server.log` on macOS,
 `~/.local/state/pi/pis/dev/logs/server.log` on Linux). Plugins of your own go in `~/.config/pi/server/dev/plugins/`
 (the Pi's plugin root, one folder or repository each, [plugins.md](plugins.md) §1); those in
-`~/.config/pi/plugins/` every Pi loads, the Pi's own winning a name they share.
+`~/.config/pi/plugins/` every Pi loads, the Pi's own winning a name they share (the shared copy is listed shadowed).
+A new plugin starts with its `plugin.json` (name, version, title, description) and a `README.md`: a folder without a
+manifest, or with a name under `pi` or `earendil`, is refused, listed on the Plugins page with why and never built
+([writing-plugins.md](writing-plugins.md) has the layout).
 
 The config folder is yours: p4 writes no file there and never changes a mode (a folder home-manager made, read-only, is
 fine). The one thing it makes is a missing owner plugin root, 0700, when the folder holding it is yours and writable;
@@ -46,9 +49,10 @@ declares one. A device policy that doesn't read refuses the start, and `p4 start
 A plugin that gets in the way turns off without a restart: `p4 plugin off <name>` (`p4 plugin on` brings it back,
 `p4 plugin list` shows each one's state); an agent with Work on This device does the same from a script
 (`pi__control__plugins__switch({ plugins: [name], on: false })`, `pi__control__plugins__list({})`). When the server won't start because of one, list it in the Pi's `pi.json`
-(`~/.config/pi/server/<name>/pi.json`): `{ "plugins": { "off": ["acme.broken"] } }`, read at the next start.
+(`~/.config/pi/server/<name>/pi.json`): `{ "plugins": { "off": ["acme.broken"] } }`, read at the start and live after
+it (`p4 config` says what each entry did).
 A plugin in a repository of its own, outside the checkout, follows [writing-plugins.md](writing-plugins.md): `p4 plugin
-new` writes it and adds it as a source of the Pi (planned), and against a checkout it depends on a local release
+new` writes it and adds it as a source of the Pi, and against a checkout it depends on a local release
 (`npm run release:p4:local`, then `--p4 <release folder>`), never on the checkout's files. After a version bump, a pin
 change or an edit of `docs/recipes/rc-counter`, `npm run examples:write` regenerates `examples/hello`, the scaffold's
 output (`test/plugin-scaffold.test.ts` fails while it differs).
@@ -158,7 +162,7 @@ The way out, from a terminal on the machine, or from a session in a stable Pi wo
 
 ```sh
 cd ~/pi
-tail -n 50 ~/Library/Logs/Pi/Pis/dev/logs/server.log   # the error, the supervisor's lines (Linux: ~/.local/state/…)
+tail -n 50 ~/Library/Logs/Pi/pis/dev/logs/server.log   # the error, the supervisor's lines (Linux: ~/.local/state/…)
 git status --short && git diff --stat        # which edit broke it
 # set the broken edit aside, kept (its files only), or undo the commit that broke it:
 git diff -- apps/p4/src/server.ts > /tmp/base-edit.patch && git restore -- apps/p4/src/server.ts

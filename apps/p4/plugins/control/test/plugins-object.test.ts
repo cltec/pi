@@ -34,6 +34,7 @@ import {
 	type PluginRows,
 	ServerRuntime,
 	type StartCheck,
+	type SwitchProjection,
 } from "@earendil-works/p4/v1/server";
 import { ids, owner as machineOwner, person, standInConfig, within } from "@earendil-works/p4/v1/testing";
 import { FollowedValue } from "../../../test/followed.ts";
@@ -105,6 +106,7 @@ function base(supervised = false, check: StartCheck = { kind: "ready" }) {
 		discovery: new FollowedValue<DiscoveryRows>({ plugins: [rowOf("a")], problems: [] }),
 		applied: new FollowedValue<AppliedIdentity>({ kinds: {} }),
 		owed: new FollowedValue<OwedState>({ plugins: {}, repositories: [] }),
+		projection: new FollowedValue<SwitchProjection>([]),
 		failures: new FollowedValue<HostFailures[]>([{ host: { kind: "server" }, failed: [] }]),
 		lastApply: new FollowedValue<ApplyRecord | null>(null),
 		policy: new FollowedValue<PluginsPolicy>({ ownFolder: { on: true, origin: null }, change: { kind: "same" } }),
@@ -127,6 +129,7 @@ function base(supervised = false, check: StartCheck = { kind: "ready" }) {
 			failures: values.failures.attach,
 			applied: values.applied.attach,
 			owed: values.owed.attach,
+			projection: values.projection.attach,
 			lastApply: values.lastApply.attach,
 			policy: values.policy.attach,
 			recordBases: () => void asked.recordBases++,
@@ -217,14 +220,17 @@ describe("pi.control.plugins", () => {
 		await w.host.root(
 			async (ctx) => {
 				const ref = await ctx.get(ControlPlugins, {});
-				// The lists' values only while a list is watched; the discovery once, for the plugin sources' rows (each
-				// source's plugins: their object is live from the start).
+				// The lists' values only while a list is watched; the discovery and what is owed for `toApply` (over every
+				// row), the discovery once more for the plugin sources' rows (each source's plugins: their object is live
+				// from the start).
 				assert.deepEqual(observers(), {
 					marks: 1,
-					discovery: 1,
+					discovery: 2,
 					failures: 1,
 					applied: 0,
-					owed: 0,
+					owed: 1,
+					// The details' switches, from the start.
+					projection: 1,
 					lastApply: 1,
 					policy: 1,
 				});

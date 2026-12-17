@@ -1,5 +1,5 @@
-// The coding plugin's web facet (target §5, §20): the project kind's look and the coding app, a global app.
-// Pi opens with the app from the plugin's starter pass.
+// The coding plugin's web facet (target §5, §20): the project kind's look and the coding app, a global app, with its
+// rail's own sections (Pinned, Places). Pi opens with the app from the plugin's starter pass.
 
 import { defineFacet, Pi, Translations } from "@earendil-works/p4/v1";
 import { DocumentKind } from "@earendil-works/p4/v1/markdown-documents";
@@ -35,12 +35,14 @@ import { paneCommands } from "./pane-commands.tsx";
 import { codingPlugin } from "./plugin.ts";
 import { ProjectMake } from "./project-make.tsx";
 import { ProjectScreen } from "./project-screen.tsx";
+import { railKeys } from "./rail-keys.ts";
+import { PinnedSection } from "./rail-pinned.tsx";
 import { RailRowViewImpl } from "./rail-row-view.tsx";
 import { PlacesSection } from "./rail-sections.tsx";
 import { RailViewImpl } from "./rail-view.tsx";
 import { composeActions, composeRows, composeSections } from "./registries.ts";
 import { PlacedSessionFrame } from "./session-frame.tsx";
-import { SessionMarkIcon, SessionTime } from "./session-rows.tsx";
+import { SessionRowMark, SessionTime } from "./session-rows.tsx";
 import { StartComposerImpl } from "./start-composer.tsx";
 
 export default defineFacet((host, self) => {
@@ -62,8 +64,11 @@ export default defineFacet((host, self) => {
 		// A Settings face opened in the app (a link or a move to a target's Settings from it) shows in its main area.
 		settingsPiece: SETTINGS,
 	});
-	self.contribute(CodingRailSections, [{ id: codingPlugin.id("places"), order: 50, section: PlacesSection }]);
-	self.contribute(CodingRailRows, [{ kind: SessionWorkspace.name, icon: SessionMarkIcon, line: SessionTime }]);
+	self.contribute(CodingRailSections, [
+		{ id: codingPlugin.id("pinned-section"), order: 10, section: PinnedSection },
+		{ id: codingPlugin.id("places"), order: 50, section: PlacesSection },
+	]);
+	self.contribute(CodingRailRows, [{ kind: SessionWorkspace.name, mark: SessionRowMark, line: SessionTime }]);
 	self.contribute(Components, [
 		componentOf(RailView, RailViewImpl),
 		componentOf(RailRowView, RailRowViewImpl),
@@ -87,6 +92,7 @@ export default defineFacet((host, self) => {
 	]);
 	codingCommands(self);
 	paneCommands(self);
+	railKeys(self);
 	pageHold(self, NewSessionHold);
 	self.contribute(Translations, messages.translations);
 });

@@ -14,7 +14,20 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { access, chmod, cp, mkdir, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import {
+	access,
+	chmod,
+	cp,
+	mkdir,
+	readdir,
+	readFile,
+	realpath,
+	rename,
+	rm,
+	stat,
+	symlink,
+	writeFile,
+} from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { availableParallelism } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
@@ -43,9 +56,11 @@ import {
 	alive,
 	envWithHome,
 	launchPi,
+	manifestOf,
 	PROBE,
 	piDirsIn,
 	pisDirsIn,
+	REQUIRED_BUILT_INS,
 	startOf,
 	temporaryHome,
 	written,
@@ -540,8 +555,9 @@ describe("the p4 command", { concurrency }, () => {
 		const own = join(piDirsIn(home).config, "plugins");
 		const family = join(home, ".config", "pi", "plugins");
 		// A plugin `<folder>` answering `where` to its command `<folder>.where`, in the plugin root `root`.
-		const plugin = (root: string, folder: string, where: string) =>
-			written(
+		const plugin = async (root: string, folder: string, where: string) => {
+			await written(join(root, folder, "plugin.json"), manifestOf(`p4-test-${folder}`));
+			await written(
 				join(root, folder, "server.ts"),
 				`import { contribute, defineFacet, plugin } from "@earendil-works/p4/v1";
 import { ServerCommands } from "@earendil-works/p4/v1/server";
@@ -553,10 +569,12 @@ export default defineFacet((host) => {
 });
 `,
 			);
+		};
 		await plugin(own, "both", "own");
 		await plugin(family, "both", "family");
 		await plugin(family, "family", "family");
 		// The command `family.problems`: the paths of the discovery's problems, as the Plugins page lists them.
+		await written(join(family, "problems", "plugin.json"), manifestOf("p4-test-problems"));
 		await written(
 			join(family, "problems", "server.ts"),
 			`import { contribute, defineFacet, plugin } from "@earendil-works/p4/v1";
@@ -602,6 +620,29 @@ export default defineFacet((host) => {
 		assert.equal(applied.code, 0, applied.out);
 		const after = await askServer(dataDir, { kind: "command", name: "both.where" }, ASK_MS);
 		assert.deepEqual(after, { kind: "answered", answer: { kind: "answer", value: "family" } });
+	});
+
+	it("starts with a plugin of its own that fails, saying it fails by its manifest's name with the log, in status too, and no more once fixed and applied", async (t) => {
+		const { home, p4 } = await homeOf(t);
+		const own = join(piDirsIn(home).config, "plugins");
+		// Its folder's name unlike its manifest's: the line names the manifest's.
+		await written(join(own, "broken-folder", "plugin.json"), manifestOf("p4-test-broken"));
+		const facet = join(own, "broken-folder", "server.ts");
+		await written(facet, 'throw new Error("broken at evaluation");\nexport default {};\n');
+		const line = `failing: p4-test-broken (the Plugins page, or ${serverLog(piDirsIn(home).state)})`;
+		const started = await p4("--port", "0");
+		assert.equal(started.code, 0, started.out);
+		assert.ok(started.out.includes(line), started.out);
+		const status = await p4("status");
+		assert.match(status.out, /^\s+failing\s+p4-test-broken \(the Plugins page, or /m, status.out);
+		await written(
+			facet,
+			'import { defineFacet } from "@earendil-works/p4/v1";\nexport default defineFacet(() => {});\n',
+		);
+		const applied = await p4("apply");
+		assert.equal(applied.code, 0, applied.out);
+		const fixed = await p4("status");
+		assert.ok(!fixed.out.includes("failing"), fixed.out);
 	});
 
 	// Astra, review of the config paths: under umask 000 the server made the shared plugin root 0777, and every other
@@ -722,6 +763,45 @@ export default defineFacet((host) => {
 		await p4("stop");
 		const stopped = await p4("plugin", "install", folder, "--yes");
 		assert.deepEqual([stopped.code, /not running/.test(stopped.out)], [1, true], stopped.out);
+	});
+
+	it("makes a plugin with `p4 plugin new`: here with no Pi running, through the running Pi's control plugin installed; never in a plugin root", async (t) => {
+		const { p4, home } = await homeOf(t);
+		const code = join(home, "code");
+		await mkdir(code, { recursive: true });
+		const offline = await p4("plugin", "new", "~/code/first", "--name", "ana.first", "--description", "First.");
+		assert.deepEqual(offline, {
+			code: 0,
+			out: `made ${join(await realpath(code), "first")}\nstart the Pi, then: p4 plugin install ${join(await realpath(code), "first")}\n`,
+		});
+		assert.ok((await readdir(join(code, "first"))).includes("plugin.json"));
+		// The Pi's own root and the family's, made but empty, no Pi data yet: a folder in either is refused, written nowhere.
+		const { plugins } = piDirsIn(home);
+		for (const root of plugins) {
+			await mkdir(root, { recursive: true });
+			const refused = await p4("plugin", "new", join(root, "inside"), "--name", "ana.inside", "--description", "D.");
+			assert.equal(refused.code, 1, refused.out);
+			assert.match(
+				refused.out,
+				/is in or holds the plugin root .*: new makes a plugin as a source in a folder of its own/,
+			);
+			assert.deepEqual(await readdir(root), []);
+		}
+		const started = await p4("--port", "0");
+		assert.equal(started.code, 0, started.out);
+		const made = await p4("plugin", "new", join(code, "second"), "--name", "ana.second", "--description", "Second.");
+		assert.equal(made.code, 0, made.out);
+		assert.match(made.out, new RegExp(`^made ${join(await realpath(code), "second")}\n`));
+		assert.match(made.out, /^installed /m);
+		const listed = JSON.parse((await p4("plugin", "list", "--json")).out) as { plugins: { name: string }[] };
+		assert.ok(
+			listed.plugins.some(({ name }) => name === "ana.second"),
+			"the made plugin is loaded",
+		);
+		const again = await p4("plugin", "new", join(code, "second"), "--name", "ana.third", "--description", "D.");
+		assert.deepEqual([again.code, /already exists/.test(again.out)], [1, true], again.out);
+		assert.equal((await p4("plugin", "new", join(code, "x"), "--name", "ana.x")).code, 2, "no --description");
+		assert.equal((await p4("status", "--name", "ana.x")).code, 2, "plugin new's flags only");
 	});
 
 	it("lists a Pi that runs with no config file at all", async (t) => {
@@ -877,7 +957,7 @@ export default defineFacet((host) => {
 		);
 		const started = await p4("--port", "0");
 		assert.equal(started.code, 0, started.out);
-		assert.match((await p4("plugin", "list")).out, /^yours\s+acme\.polls\s+on$/m);
+		assert.match((await p4("plugin", "list")).out, /^yours\s+acme\.polls\s+on\s+1\.0\.0$/m);
 		const off = await p4("plugin", "off", "acme.polls");
 		assert.equal(off.code, 0, off.out);
 		assert.match(off.out, /^acme\.polls {2}off$/m);
@@ -1123,6 +1203,67 @@ export default defineFacet((host) => {
 		await chmod(file, 0o600);
 	});
 
+	it("says a required plugin that failed to start, by its name and not what it threw, from the start and in status", async (t) => {
+		const copy = await copyApp();
+		t.after(() => copy.remove());
+		const home = await temporaryHome("p4-home-");
+		t.after(() => rm(home, { recursive: true, force: true }));
+		const env = envWithHome(home);
+		// The plugins Pi can't run without alone, the chrome's server facet throwing.
+		await writeFile(
+			join(copy.app, "plugins", "package.json"),
+			JSON.stringify({ type: "module", chord: { plugins: [...REQUIRED_BUILT_INS] } }),
+		);
+		await writeFile(
+			join(copy.app, "plugins", "chrome", "server.ts"),
+			'import { defineFacet } from "@earendil-works/p4/v1";\nexport default defineFacet(() => { throw new Error("chrome broken"); });\n',
+		);
+		const copied = async (...args: string[]): Promise<Ran> => {
+			try {
+				const { stdout } = await run(process.execPath, [...copy.command, ...args], { env, timeout: 60_000 });
+				return { code: 0, out: stdout };
+			} catch (error) {
+				const failed = error as { readonly code?: number; readonly stdout?: string; readonly stderr?: string };
+				return { code: failed.code ?? 1, out: `${failed.stdout ?? ""}${failed.stderr ?? ""}` };
+			}
+		};
+		const line = "pi.chrome failed to start, and Pi can't run without it";
+		const started = await copied("start", "--port", "0");
+		assert.equal(started.code, 1, started.out);
+		assert.ok(started.out.includes(line), started.out);
+		assert.ok(!started.out.includes("chrome broken"), "what it threw is the log's alone");
+		const kept = await lastStartFailure(piDirsIn(home).state);
+		assert.deepEqual(kept?.failure, { code: "plugins", problems: [{ text: line }] });
+		const status = await copied("status");
+		assert.ok(status.out.includes(line), status.out);
+	});
+
+	it("says a missing built-in plugins folder as a plugins refusal naming it, in start.json too", async (t) => {
+		const copy = await copyApp();
+		t.after(() => copy.remove());
+		const home = await temporaryHome("p4-home-");
+		t.after(() => rm(home, { recursive: true, force: true }));
+		const env = envWithHome(home);
+		const shipped = join(copy.app, "plugins");
+		await rename(shipped, join(copy.app, "plugins-away"));
+		const started = await run(process.execPath, [...copy.command, "start", "--port", "0"], {
+			env,
+			timeout: 60_000,
+		}).then(
+			() => undefined,
+			(error: { readonly code?: number; readonly stdout?: string; readonly stderr?: string }) => error,
+		);
+		assert.ok(started !== undefined && started.code === 1, "the start fails");
+		const kept = await lastStartFailure(piDirsIn(home).state);
+		assert.equal(kept?.failure.code, "plugins", JSON.stringify(kept));
+		assert.ok(
+			kept?.failure.problems.some(
+				({ text }) => text.includes(shipped) && text.includes("lists none of Pi's plugins"),
+			),
+			JSON.stringify(kept),
+		);
+	});
+
 	it("refuses to restart onto a checkout the server would not start on, and leaves the server running", async (t) => {
 		const copy = await copyApp();
 		// Its own directory, which the Pi's teardown removes once the Pi stopped.
@@ -1250,6 +1391,7 @@ export default defineFacet((host) => {
 						startedAt: 0,
 						applying: null,
 						failedStarts: [],
+						failing: [],
 					}
 				: { kind: "starting", pid: named.pid, workers: [], step };
 		});
@@ -1280,7 +1422,7 @@ export default defineFacet((host) => {
 		let running = false;
 		const status = () =>
 			running
-				? { kind: "running", pid: named.pid, workers: [], port: 1, version: "test", startedAt: 0 }
+				? { kind: "running", pid: named.pid, workers: [], port: 1, version: "test", startedAt: 0, failing: [] }
 				: { kind: "starting", pid: named.pid, workers: [] };
 		let taken: Awaited<ReturnType<typeof takeSocket>> | undefined;
 		taken = await takeSocket(serverSocket(dataDir), context, async (request) => {

@@ -1,8 +1,9 @@
-// How the page shows a plugin (target §21, "Plugins"): by its manifest, never by code it runs. Its title and description
-// are its `plugin.json`'s English, in another language a translation plugin's (`PluginTexts`: the reader's locale, then
-// its base language, else the manifest's); its icon is its manifest's name of p4's set (`pluginIcon`, the shapes icon
-// for none or an unknown name). A list holds `PluginInfo` once for each plugin it shows (`usePluginInfo`), so no answer
-// grows with the number of plugins; the Plugins page translates its own rows' manifests (`usePluginWords`).
+// How the page shows a plugin (target §21, "Plugins"): by its manifest, never by code it runs. Its title and
+// description are its `plugin.json`'s English, in another language a translation plugin's (`PluginTexts`: the reader's
+// locale, then its base language, else the manifest's); its icon is its manifest's name of p4's set (`pluginIcon`, the
+// shapes icon for none or an unknown name). A list holds `PluginInfo` once for each plugin it shows (`usePluginInfo`),
+// so no answer grows with the number of plugins; the Plugins page translates its own rows' manifests
+// (`usePluginWords`).
 
 import type { ComposeContext, PluginName, RegistryTable } from "@earendil-works/p4/v1";
 import {
@@ -32,6 +33,7 @@ import {
 	DockToRightIcon,
 	DownloadIcon,
 	DraftIcon,
+	DrawIcon,
 	EditIcon,
 	EditSquareIcon,
 	ErrorIcon,
@@ -45,6 +47,9 @@ import {
 	HomeIcon,
 	HowToVoteIcon,
 	InfoIcon,
+	InkEraserIcon,
+	KeepIcon,
+	KeepOffIcon,
 	KeyboardArrowDownIcon,
 	KeyboardIcon,
 	KeyIcon,
@@ -56,21 +61,28 @@ import {
 	MenuIcon,
 	MoreHorizIcon,
 	MoveUpIcon,
+	NeurologyIcon,
 	OpenInFullIcon,
 	PersonAddIcon,
 	PersonIcon,
 	PersonRemoveIcon,
+	PlugConnectIcon,
+	RedoIcon,
 	RefreshIcon,
 	ReplyIcon,
 	RestartAltIcon,
 	SearchIcon,
+	SettingsEthernetIcon,
 	SettingsIcon,
 	ShapesIcon,
 	SmartToyIcon,
 	StepsIcon,
 	StopCircleIcon,
+	SubdirectoryArrowRightIcon,
 	TerminalIcon,
+	TitleIcon,
 	UnarchiveIcon,
+	UndoIcon,
 	UploadFileIcon,
 	useHeldEach,
 	useMessages,
@@ -79,7 +91,7 @@ import {
 	VisibilityOffIcon,
 	WarningIcon,
 } from "@earendil-works/p4/v1/web";
-import { type ComponentType, useMemo, useRef } from "react";
+import { type ComponentType, useMemo, useRef, useState } from "react";
 import { messages } from "./messages.ts";
 import { thingsPlugin } from "./plugin.ts";
 import { PluginInfo, type PluginInfoRow } from "./plugin-info.ts";
@@ -168,11 +180,14 @@ const INFO = ["info"] as const;
  * call it once per list, never per row.
  */
 export function usePluginInfo(names: readonly PluginName[]): ReadonlyMap<PluginName, ShownPlugin> | undefined {
-	const params = useMemo(() => names.map((name) => ({ name })), [names]);
+	const kept = useKeptItems(names);
+	const params = useMemo(() => kept.map((name) => ({ name })), [kept]);
 	const holds = useHeldEach(PluginInfo, params, INFO);
 	const words = usePluginWords();
 	const infos = holds.map((hold) => (hold.kind === "ready" ? hold.held.data.info : null));
 	// The answers' objects stay while unchanged: the map is made again only when one of them, or the language, changed.
+	// A ref written in render, as a memo of a pure function of this render's inputs: writing it again (StrictMode, an
+	// abandoned render) stores the same map for the same inputs. `useMemo` can't key on a new array of the same items.
 	const last = useRef<{
 		readonly infos: readonly (PluginInfoRow | null)[];
 		readonly words: Words;
@@ -185,6 +200,18 @@ export function usePluginInfo(names: readonly PluginName[]): ReadonlyMap<PluginN
 		last.current = { infos, words, shown };
 	}
 	return holds.some((hold) => hold.kind === "loading") ? undefined : last.current.shown;
+}
+
+/**
+ * `items`, or the array given before while it holds the same items in the same order: a caller may pass the names its
+ * list draws, made anew each render, and its holds stay as they are.
+ */
+function useKeptItems<T>(items: readonly T[]): readonly T[] {
+	const [kept, setKept] = useState(items);
+	const same = sameItems(kept, items);
+	// React's state derived from a prop: set in render, this render redone at once with it.
+	if (!same) setKept(items);
+	return same ? kept : items;
 }
 
 /** What `usePluginInfo` answers. */
@@ -222,7 +249,8 @@ export function usePluginWords(): Words {
 
 /** The icon of a manifest's icon name: one of p4's set, else (none, or a name outside it) the shapes icon. */
 export function pluginIcon(icon: string | null): ComponentType {
-	return (icon === null ? undefined : ICONS[icon]) ?? ShapesIcon;
+	// Its own names only: an inherited property (`constructor`) is no icon of the set.
+	return icon !== null && Object.hasOwn(ICONS, icon) ? ICONS[icon]! : ShapesIcon;
 }
 
 /** p4's icon set by Material name: the icons `/v1/web` exports, which a manifest names (`PLUGIN_ICONS` on the server). */
@@ -253,6 +281,7 @@ const ICONS: Readonly<Record<string, ComponentType>> = {
 	dock_to_right: DockToRightIcon,
 	download: DownloadIcon,
 	draft: DraftIcon,
+	draw: DrawIcon,
 	edit: EditIcon,
 	edit_square: EditSquareIcon,
 	error: ErrorIcon,
@@ -266,6 +295,9 @@ const ICONS: Readonly<Record<string, ComponentType>> = {
 	home: HomeIcon,
 	how_to_vote: HowToVoteIcon,
 	info: InfoIcon,
+	ink_eraser: InkEraserIcon,
+	keep: KeepIcon,
+	keep_off: KeepOffIcon,
 	keyboard_arrow_down: KeyboardArrowDownIcon,
 	keyboard: KeyboardIcon,
 	key: KeyIcon,
@@ -277,21 +309,28 @@ const ICONS: Readonly<Record<string, ComponentType>> = {
 	menu: MenuIcon,
 	more_horiz: MoreHorizIcon,
 	move_up: MoveUpIcon,
+	neurology: NeurologyIcon,
 	open_in_full: OpenInFullIcon,
 	person_add: PersonAddIcon,
 	person: PersonIcon,
 	person_remove: PersonRemoveIcon,
+	plug_connect: PlugConnectIcon,
+	redo: RedoIcon,
 	refresh: RefreshIcon,
 	reply: ReplyIcon,
 	restart_alt: RestartAltIcon,
 	search: SearchIcon,
+	settings_ethernet: SettingsEthernetIcon,
 	settings: SettingsIcon,
 	shapes: ShapesIcon,
 	smart_toy: SmartToyIcon,
 	steps: StepsIcon,
 	stop_circle: StopCircleIcon,
+	subdirectory_arrow_right: SubdirectoryArrowRightIcon,
 	terminal: TerminalIcon,
+	title: TitleIcon,
 	unarchive: UnarchiveIcon,
+	undo: UndoIcon,
 	upload_file: UploadFileIcon,
 	visibility: VisibilityIcon,
 	visibility_off: VisibilityOffIcon,

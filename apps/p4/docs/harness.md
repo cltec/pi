@@ -19,9 +19,8 @@ In `plugins/harness/`: `contract.ts` (`ConversationKey`, `Location`, `ModelChoic
 `SessionHarness`; `SessionSettings.main`, the main conversation A names, target §9 "Who is main"; and what a kind gives
 the agent, from `harness-part.ts` (what a part and a tool are made of): `thingHarness` and its parts' registries (`thing-harness.ts`), `thingTools` and
 `KindTools` (`thing-tools.ts`), `SessionObjects`, `defineTool`, `getThing`, `makeAsAgents`), the agents' things tools
-(`agent-tools.ts`, `open-tool.ts`, `rename-tool.ts`, `remove-tool.ts`, `archive-tool.ts` (`parent-move.ts`: a
-workspace's parent with Move): the extension `pi.harness.things`, its cards in
-`web.tsx`), `shown-things.ts` (what the agents show the people viewing the session: the worker's `Shows`, which `open`
+(`agent-tools.ts`, `open-tool.ts`, `rename-tool.ts`, `remove-tool.ts`, `archive-tool.ts`, `move-tool.ts`
+(`parent-move.ts`: a workspace's parent with Move): the extension `pi.harness.things`, its cards in `web.tsx`), `shown-things.ts` (what the agents show the people viewing the session: the worker's `Shows`, which `open`
 emits on and any part may, re-exposed as `ShownThings { session }`'s event, which the coding app's session frame
 holds and opens in its area), `tool-allowlist.ts`
 (a subagent's tools allowlist as its Durable tools filter), `runtime.ts` (open, ready, resume, submit, end), `agent-parts.ts` and `installs.ts` (calling parts,
@@ -155,10 +154,12 @@ function edit() {
   interface (`toolsIn`): any such tool the kind's extension or its interface's installs makes it one, `thingTools`'
   verbs and a part's own `tools` alike (the model providers' `models` comes from the interface-wide part, so every
   provider row has `toolsIn: "pi__providers__model_provider"`).
-- **No rename, remove or archive tool per kind:** the harness's things tools' `pi__things__workspace__rename({ name,
-  workspace?, thing? })` and `__remove({ thing?, workspace? })` rename and delete the session (rename only), a place, or
-  a thing living at a place, for every kind, and `__archive({ workspace })` and `__restore({ workspace })` archive a
-  place and bring it back by its id alone (target §6); a kind's tools leave them to it.
+- **No rename, remove, archive or move tool per kind:** the harness's things tools' `pi__things__workspace__rename({
+  name, workspace?, thing? })` and `__remove({ thing?, workspace? })` rename and delete the session (rename only), a
+  place, or a thing living at a place, for every kind, `__archive({ workspace })` and `__restore({ workspace })` archive
+  a place and bring it back by its id alone, and `__move({ to, workspace?, thing? })` moves a place (the session or one
+  above it too) or a thing living at a place into `to`, its report read first with `__preview_move({ workspace, to })`
+  (target §6); a kind's tools leave them to it.
 - **Every id parameter says where it comes from**, once in each description (one constant per file keeps the wording):
 
   | Parameter | Source |
@@ -276,8 +277,8 @@ await host.root(async (root) =>
   harness's checks is left out and reported once while it is given so (given right in between, or not at all, and
   wrong again: reported again; a refused provider id alike); the first extension with a tool name keeps it. Many
   actions: one tool per verb, never a flag parameter.
-- **Ids** come from `pi__things__workspace__things`, `__workspaces` or a make's answer; each description names the
-  source of every id it takes (the table above).
+- **Ids** come from `pi__things__workspace__things`, `__workspaces` or a make's answer, and request ids come from
+  `__ask` or `__requests`. Each description names the source of every id it takes (the table above).
 - **Describe every field the model reads.** Chord's schema builders take no annotations; wrap a parameter's or an
   answer's field in `described(schema, text)` (`/v1`): code mode shows the text beside the field's type in the
   declaration `api()` gives. Say what a value means and what takes it, not its type; nothing that can be false in some
@@ -336,6 +337,18 @@ await host.root(async (root) =>
 - **Context last:** pass the tool's `context` on, so Stop cancels the call on the server.
 - **An object for one call:** `chord(async (ctx) => (await ctx.get(Contract, params)).method(...), context)` runs as the
   session's worker and releases what it took when it settles.
+- **Questions for people.** `pi__things__workspace__ask({ question, choices?, why?, to? })` asks eligible people in
+  this session and returns `{ request, status }` so the agent can keep working. `__requests({ closed?, after?, limit? })`
+  lists this session's open or settled requests and `__requests({ request })` reads one by id. Both return request
+  ids, types, statuses and dates. `__withdraw({ request })` closes an open question this session raised and returns a
+  receipt. A person's answer goes to the original conversation, where anyone with transcript Read can see the
+  answer text. An active run can receive the answer as steering.
+- **Raising a registered request from a tool.** `raiseAsAgents` from `/v1/worker` takes the request type,
+  its input and reason, and optionally a workspace and eligible recipients. Pass `execute`'s context: the harness
+  binds the active Durable invocation there, so a tool does not take a session or reply destination from the agent.
+  The server authenticates the session but trusts the worker facet's invocation metadata. Use `raiseAsAgents` from
+  tools rather than supplying that metadata yourself. The type must opt in on the server. Only Question has
+  conversation delivery today; Role and Make can be raised through the worker API but are not installed as tools.
 - **`direct: true`** offers the tool to the model too. The harness owns Durable's `deferred` and `callers`.
 
 ### Prompt sections
@@ -399,7 +412,7 @@ together, queued follow-ups one next run: two subagents' reports are read in one
 
 ### Handing off to fresh context
 
-`history_handoff({ text })` is a model-only tool. Its note must be a non-blank string of up to 100,000 characters;
+`handoff({ text })` is a model-only tool, called only when the person asks for a handoff (its description says so). Its note must be a non-blank string of up to 100,000 characters;
 invalid notes are refused without coercion. Include the goal, current state, decisions, open items and relevant files.
 It answers “Handing off: a new context starts with your text.” At the end of the tool round, Durable writes a
 `pi.reset` entry and continues the same run in the same conversation, with the note as its first message and the earlier
@@ -432,7 +445,7 @@ and every plugin's: its `README.md` by its name (`pi.markdown-documents`), its `
 chose, on or off. `tools.docs__list({ prefix? })` lists each doc's id, title, summary and size, and each plugin's
 title, description and Plugins page state (`prefix`: only plugins whose name starts with it). `tools.docs__read({ doc })` answers the
 text whole within the script; `section` (an outline key `h<n>` or a heading's exact text) only that section, to the next
-heading of its level; `part` the n-th of `parts` pieces of at most 30,000 characters, which joined are the text exactly
+heading of its level; `part` the n-th of `parts` pieces of at most 30,000 characters, which joined are the decoded text exactly (a byte order mark is no text)
 (a script's answer is cut past 40,000 characters, so return a part or what you searched out, not a whole doc);
 `outline: true` the headings with their keys and sizes, by `page`. `pi:target-api`, `pi:things` and `pi:sessions` are
 read by section only, their title's key answering only their introduction. Paths of the files come only to a session
@@ -466,8 +479,13 @@ conversations.
 ### Models and environments
 
 `providers` and `env` come from the providers plugin (`plugins/providers/worker.ts`) and the environments plugin
-(`plugins/environments/worker.ts`); who chooses is in [sessions.md](sessions.md#models-and-locations). Every model
-request through the harness names Pi Roam: `runtime.ts` opens Durable with `identity: { client: "pi-roam" }` (pi-ai's
+(`plugins/environments/worker.ts`); who chooses is in [sessions.md](sessions.md#models-and-locations). A reload can
+answer before This device's old daemon has exited. A request or tool looking up its environment then waits for the
+new `MachineEnvs` entry with the call's context and checks that the machine is still live with Work before using it.
+A missing entry of another kind gives no environment without waiting: its plugin may not be installed.
+
+Every model request through the harness names Pi Roam: `runtime.ts` opens Durable with
+`identity: { client: "pi-roam" }` (pi-ai's
 `ClientIdentity`), so its `User-Agent` ends in `pi-roam`. The provider attribution is pi's on purpose (Durable's default,
 `PI_ATTRIBUTION`): OpenRouter groups apps by the origin of `HTTP-Referer` and takes the app's title from
 `X-OpenRouter-Title`, so Roam's requests count in pi's app and leave its name as it is. A secret's
@@ -475,10 +493,12 @@ value never reaches the worker; a login gives it request auth, in memory, for mo
 plugin's own model providers compose their models with their configuration on the server (the account's
 composition, each composed model with a revision, each composition with a `defined` mark its `ModelProviderModels`
 carries, so the worker fetches the models in use again when a configuration changed one no row shows): the worker
-fetches their definitions with their revisions (`WorkerDefinitions`, the session's own worker only), keeps their
+fetches every model's definition through one read (`WorkerDefinitions`, the session's own worker only: this plugin's
+kinds' tagged `bound` with their revisions, another plugin's kind's `plain`), keeps their
 catalog headers apart from the model pi-ai's `Models` sees, and binds each request at dispatch: `authorize({ model,
 revision })` on the agent's held reference (Use, the call counted, a restore refusing it), refused `stale` when the
-configuration moved, then once more with the newer definition within the request's one budget. The request goes with
+configuration moved, then once more with the newer definition within the request's one budget (a configuration that
+moved while the model's definition stayed the same, a new key, resolves once more with the configuration now). The request goes with
 that definition, the auth's address over the definition's, its headers merged once (catalog, auth, request), so no
 request pairs one configuration's definition with another's auth. Cache warming repeats a bound request only to the
 same definition and address as the one it repeats. Another plugin's model provider (Radius's models, the test kind)
@@ -488,7 +508,9 @@ plain pipes (a stdio MCP server) starts where the agents work through `MachinePr
 not give and a machine that lost Work since (target §7). HTTP requests leave from where the agents work the same way:
 `MachineFetches`' `fetch(env, ctx)` answers a standard fetch whose every request is checked so (an `mcp.json` file's
 server by URL: its requests from the location's machine, its tokens asked of the server per request, the refresh token
-never on the worker). The trust this takes: every request of such a server, its sign-in's OAuth token requests and
+never on the worker). A machine's uploads folder is named the same way: `MachineUploads`' `folder(env, ctx)` (the
+model tools write their images there). The trust this takes: every request of such a server, its sign-in's OAuth
+token requests and
 refreshes on the server included, leaves from the location's machine (pi-env's `http` mode on a remote one), so TLS
 ends there and that machine handles the access and refresh tokens in transit; and a sign-in kept for a public address
 (`alias|url`) is shared by every machine the sessions reach it from (a loopback address's is the machine's own). A

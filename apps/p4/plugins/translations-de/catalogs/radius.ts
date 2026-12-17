@@ -22,6 +22,7 @@ export const catalog = {
 		sessionEnded: "Melde dich erneut bei Radius an: Deine Sitzung ist abgelaufen.",
 		otherAccount: "Das Radius-Konto hat sich geändert. Melde dich erneut an.",
 		apiKey: "Melde dich per Browser oder Code an; ein API-Schlüssel geht hier nicht.",
+		signInEnded: "Diese Anmeldung wurde schon verwendet oder ist abgelaufen. Melde dich erneut an.",
 		otherGateway: "Radius hat sich für dieses Pi geändert. Melde dich erneut an.",
 		signOut: "Von Radius abmelden",
 		signOutTitle: "Dieses Pi von Radius abmelden?",
@@ -39,6 +40,9 @@ export const catalog = {
 		laterRemoteOpen: "Einschalten",
 		signedInLine: (user: string, organization: string) => `Angemeldet als ${user} (${organization}).`,
 		turnOnRemote: "Fernzugriff einschalten",
+		profileLabel: "Radius",
+		profileLinked: "Verknüpft",
+		profileAccount: "Kontoeinstellungen",
 		reachableLine: "Der Fernzugriff ist an.",
 		openSettings: "Global → Radius öffnen",
 		cancel: "Abbrechen",
@@ -70,6 +74,9 @@ export const catalog = {
 		modelsSignedIn: "Über Global → Radius angemeldet",
 		modelsSignedOut: "Global → Radius braucht eine Anmeldung",
 		modelsSignIn: "Radius-Modelle nutzen die Anmeldung dieses Pi: Melde es unter Global → Radius an.",
+		modelsOff: "Die Radius-Modelle sind für diesen Pi ausgeschaltet.",
+		accountPolicyApplying:
+			"Die Geräterichtlinie für das Radius-Konto dieses Pi wird angewendet. Versuch es gleich noch einmal.",
 		modelsUnlisted: "Die Radius-Modelle lassen sich gerade nicht auflisten.",
 		toolsSwitch: "Radius-Werkzeuge zu Pi hinzufügen",
 		toolsHint:
@@ -127,6 +134,10 @@ export const catalog = {
 		remoteOffline: "Offline, neuer Versuch läuft",
 		remoteOpen: "In Radius öffnen",
 		ownerOnlyRemote: "Nur ein Eigentümer dieses Pi kann den Fernzugriff ein- oder ausschalten.",
+		remoteName: "Name",
+		remoteNameHint: "So nennt Radius diesen Pi. Leer lassen, um den Namen dieses Geräts zu verwenden.",
+		remoteNameSave: "Speichern",
+		ownerOnlyName: "Nur ein Eigentümer dieses Pi kann seinen Namen bei Radius ändern.",
 		remoteFailed: "Radius hat dieses Pi abgelehnt. Die Details enthalten die Antwort.",
 		remoteNotEnabled:
 			"Radius hat den Fernzugriff für dieses Konto noch nicht freigeschaltet. Frage deine Radius-Administration. Dieses Pi versucht es weiter.",
@@ -134,9 +145,6 @@ export const catalog = {
 		remoteRateLimited: "Dieses Pi hat Radius zu oft zu erreichen versucht. Es versucht es in einer Minute erneut.",
 		remoteLost: "Dieses Pi hat die Verbindung zu Radius verloren. Es versucht es erneut.",
 		remoteSignIn: "Radius",
-		remoteSigningIn: "Anmeldung…",
-		remoteSignInFailed:
-			"Radius konnte dich nicht bei diesem Pi anmelden. Lade die Seite neu, um es erneut zu versuchen.",
 		forwardsSignedOut:
 			"Dieses Pi ist nicht bei Radius angemeldet und kann daher keine Ports weiterleiten. Ein Eigentümer meldet es unter Einstellungen → Radius an.",
 		forwardsRemoteOff:

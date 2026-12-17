@@ -1,6 +1,6 @@
 // The published schemas of `pi.json`, `keybindings.json` and `plugin.json` (`scripts/generate-schemas.ts`): the
 // committed files are what the script renders; an editor checking against them flags what the config reader refuses in
-// device policy (the port, a plugins section, a Radius pin) while a Pi's own file with `$schema` passes, flags a keys
+// device policy (the port, the Pi's own plugins keys, a Radius pin), takes its plugins section, while a Pi's own file with `$schema` passes, flags a keys
 // entry the commands plugin skips, and flags in a manifest what the manifest's reader refuses or warns on but for what
 // depends on where the file sits (`PluginManifestFile`), while every shipped plugin's, recipe's and the example's
 // manifest passes.
@@ -41,7 +41,19 @@ describe("the published schemas", () => {
 		);
 		const admin = compile(await published("p4-admin.schema.json"));
 		assert.ok(admin.check({ $schema: "x", kinds: { "pi.mcp.server": { allow: [{ url: "https://mcp.acme/" }] } } }));
-		for (const refused of [{ port: 1 }, { plugins: { on: ["x"] } }, { radius: { org: "x" } }]) {
+		const plugins = {
+			ownFolder: false,
+			allowSources: [{ npm: "@acme/*" }],
+			required: ["acme.tools"],
+			deny: ["pi.ssh"],
+		};
+		assert.ok(admin.check({ plugins }), "device policy's plugins section");
+		for (const refused of [
+			{ port: 1 },
+			{ plugins: { on: ["x"] } },
+			{ plugins: { allowSources: ["@acme/*"] } },
+			{ radius: { org: "x" } },
+		]) {
 			assert.equal(admin.check(refused), false, `device policy refuses ${JSON.stringify(refused)}`);
 		}
 	});
@@ -96,9 +108,14 @@ describe("the published schemas", () => {
 
 	it("take a keybindings.json with $schema, and flag an entry the commands plugin skips", async () => {
 		const keys = compile(await published("p4-keys.schema.json"));
-		const entry = { add: ["mod+k", { key: "mod+j", args: { session: "s1" }, inKeptViews: true }], remove: ["mod+t"] };
+		const entry = { add: ["mod+k", { key: "mod+j", args: { session: "s1" } }], remove: ["mod+t"] };
 		assert.ok(keys.check({ $schema: "https://pi.dev/schemas/p4-keys.schema.json", "pi.commands.open": entry }));
-		for (const skipped of [{ "a.b": ["mod+k"] }, { "a.b": { add: "mod+k" } }, { "a.b": { keys: ["mod+k"] } }]) {
+		for (const skipped of [
+			{ "a.b": ["mod+k"] },
+			{ "a.b": { add: "mod+k" } },
+			{ "a.b": { keys: ["mod+k"] } },
+			{ "a.b": { add: [{ key: "mod+k", inKeptViews: true }] } },
+		]) {
 			assert.equal(keys.check(skipped), false, `flags ${JSON.stringify(skipped)}`);
 		}
 	});

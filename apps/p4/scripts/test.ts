@@ -23,9 +23,11 @@
 // - --concurrency (or P4_TEST_CONCURRENCY), --browser-concurrency, --heavy-concurrency, --groups: override the counts
 //   `concurrencyFor` picks from this machine's CPUs (as this process may use them) and memory.
 // - --changed (with browser tests asked for): run the browser files the change needs (`test-changes.ts`): every one
-//   when it changes the base, Chord, Durable, shared test code or p4's dependencies, else those of the plugins it
-//   changes and their importers; a browser file left out still runs its other cases. The change: --range <a..b>, else
-//   the merge base with origin/main to the working tree. It prints which browser files run and why.
+//   for the base (except the page stand-ins), Chord, Durable, browser harness, runner or p4's dependencies, else
+//   changed files, a changed plugin's own files and those importing a changed plugin or test helper.
+//   The three hot-swap lanes run only for a change to hot swap. A browser file left out
+//   still runs its other cases. The change: --range <a..b>, else the merge base with origin/main to the working tree.
+//   It prints which browser files run and why.
 // - --record: write this run's timings of the files that passed back into the timings file (`npm run test:timings`
 //   records a whole run). The file is this checkout's own (gitignored): without it every file counts as unknown.
 //
@@ -66,7 +68,9 @@ import {
 	hasSlowCases,
 	isHeavy,
 	type Job,
+	STAND_IN_FILES,
 	slowJobs,
+	TEST_FILES,
 	type Timings,
 } from "./test-plan.ts";
 import { setTestTemp } from "./test-temp.ts";
@@ -251,21 +255,10 @@ function selectFiles(): {
 		named.length > 0
 			? named
 			: [
-					...(values.page
-						? []
-						: globSync(
-								[
-									"test/*.test.ts",
-									"test/things/*.test.ts",
-									"test/plugin-sources/*.test.ts",
-									"test/config/*.test.ts",
-									"plugins/*/test/*.test.ts",
-								],
-								{ cwd: P4 },
-							)),
+					...(values.page ? [] : globSync([...TEST_FILES], { cwd: P4 })),
 					...(values["no-page"]
 						? []
-						: globSync(["test/*.test.tsx", "test/things/*.test.tsx", "plugins/*/test/*.test.tsx"], {
+						: globSync([...STAND_IN_FILES], {
 								cwd: P4,
 							}).map((file) => `./${file}`)),
 				];
@@ -296,16 +289,13 @@ function selectBrowserFiles(): string[] {
 			return undefined;
 		}
 	};
-	const selection = browserSelection(changedFiles(values.range), browserFiles, read);
-	if (selection.kind === "all") {
-		console.log(`p4 tests: every browser file (${browserFiles.length}): ${selection.why}`);
-		return browserFiles;
+	const { files, allExceptLanes } = browserSelection(changedFiles(values.range), browserFiles, read);
+	console.log(`p4 tests: ${files.size} of ${browserFiles.length} browser files:`);
+	if (allExceptLanes !== undefined) console.log(`  all ordinary browser files: ${allExceptLanes}`);
+	for (const [file, why] of files) {
+		if (why !== allExceptLanes) console.log(`  ${file}: ${why}`);
 	}
-	console.log(
-		`p4 tests: ${selection.files.size} of ${browserFiles.length} browser files, for the plugins the range changes:`,
-	);
-	for (const [file, why] of selection.files) console.log(`  ${file}: ${why}`);
-	return [...selection.files.keys()];
+	return [...files.keys()];
 }
 
 /**

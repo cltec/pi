@@ -33,17 +33,29 @@ table, query, list) mean what `packages/chord/docs/design.md` §2 says. A new wo
 | rung | Viewer, Participant, Editor, Admin, or None (removed here) | level, tier |
 | row | one party's rung at a place (holding below) or on a thing | grant, ACL entry |
 | Private | a place where rows from above stop (an Admin's still passes) | locked |
-| tick | one right a kind grants, named by the lowest rung that has it (`atLeast`): Read, Write; the workspace's Present, Make, Move, Rename, Hide, Share (and Request with ERNDL-1280, planned) | permission, scope |
+| tick | one right a kind grants, named by the lowest rung that has it (`atLeast`): Read, Write; the workspace's Present, Request (people only), Make, Move, Rename, Hide, Share | permission, scope |
 | answer | a caller's ticks on a thing in a workspace, perhaps none: what their rung there gives | |
 | admission | Chord's decision, before an object's factory, whether and at which level a principal gets it | access check |
 | the World | the things layer's in-memory picture of workspaces, role rows, where each thing lives and the switches: answers, lists, `Locate` | index, cache |
 | row fact | what a list shows of a row besides its name: `touchedAt`, `attention`, a summary | metadata |
 | mark | a per-person value a plugin declares on rows (`<plugin>Plugin.mark`) | tag |
+| shared text | a text several people and agents edit at once, one per thing, kept by the base (`<plugin>Plugin.text`, `textServer`, `useCollabText`, `TextEditor`; target-api §4, "A text per thing") | collaborative document, CRDT, doc |
+| live text | a thing's shared text where it replaced saved versions: edited and kept as it changes (a Markdown document's; target-api "Markdown documents") | current version, draft |
+| the text now | a shared text as its owner has it when a server read or edit runs (`Text.at(…).read`, `replace`, `setText`, `quote`): what a replacement's `old` must match, never an older read | latest version, current text |
+| lineage | the history a shared text's character ids belong to (`TextLog.lineage`, `TextAnchor.lineage`, a cursor's): ids name characters within one lineage only, and a fold starts a new one | version, generation, epoch |
+| fold | a shared text's ids made anew as one run, without tombstones, as a new lineage, once they outgrow the text (`text-fold.ts`; a row of the log, never a stored-data change) | compaction (a session's context's word), GC, rebase |
+| anchor | a stretch of a shared text named by the ids of its first and last characters (`TextAnchor`, `session.anchor`, `rangeOf`, `committedRangeOf`, `quote`): what a document's comment holds, so it moves with the edits | range, position, selection |
+| member (of a text) | a client a shared text's owner knows by its number and its caller's mark, each of its batches taken once (its join row; at most `KEEP_MEMBERS`). Always "a text's member": a bare member is Chord's (a contract's state, method or event) | participant (a rung), party, user |
+| mark (a member's) | the digest of a text member's caller key on the log every reader follows (`markOf`, join rows), so the key itself never goes out with the text. Always "a member's mark": a bare mark is a person's value on rows (above) | hash, caller key, fingerprint |
 | agent | a party, not a thing: a session's main agent and subagents, living in its agent thing | bot |
 | agent thing | the thing in a session holding its agents (`AgentKind`, `pi.sessions.agent`) | |
 | device policy | the admin's `pi.json` (the strongest config layer); what restricts kinds, with the organization's later | admin config |
 | restriction | a device policy's `make`, `allow` or `deny` for a kind or an interface (`policy.restrict`) | rule, ban |
 | blocked | a thing the installed policy holds back (`Block`): no answer, a manager's bare row with the reason | disabled, forbidden |
+| value from a file | a seeded kind's field a config layer's `kinds` entry sets (`kinds["<kind>"].value`), pushed to Pi's seed when the file's value changes | setting from a file, override |
+| lock | a config layer's `lock: true` on a seeded kind: its fields fixed, a divergent write refused at the commit, the withheld ticks out while it is in force; released (the Pi's own) or held closed (device policy's) when it can't apply | pin, freeze |
+| being applied | a lock requested and not in force yet: the seed held back from everyone but server code until the store reads the locked values ("Being applied") | pending, syncing |
+| default from pi.json | a value from a file without a lock: the Settings face says "Default from pi.json: <fields>", and a person's later change stands until the file's value changes | preset |
 | conversation | one line of talk in a session; branches and subagents too | |
 | transcript | a conversation's entries, and the plugin and view that show them | chat |
 | mention | a person, a thing or a file an input names with `@`: its type, its `subject` (what it names) and its label; stored with the input, expanded for the agent | reference (Chord's word for a held object) |
@@ -120,14 +132,17 @@ What the page says for a mechanism whose code name differs (the code keeps its n
 Examples are from `apps/p4/plugins/markdown-documents/` unless named.
 
 Every name a plugin declares, and every name it puts in a space plugins share, is its plugin name, a dot and a short
-name (`pi.markdown-documents.document`), made by its maker in `plugin.ts`,
-`markdownDocumentsPlugin = plugin("pi.markdown-documents")`
-([target-api.md](target-api.md) §2, "Names"). A plugin name is plain: dot-separated parts, at most 128 characters (a
-view id is at most 256), its author's to make unique (`acme.polls`; dots namespace it); a built-in's is `pi.<folder>`,
-the base's own names are `pi.<short>`, and no plugin is named `pi`. **`pi.` is reserved for pi core** (the base, the
-built-in plugins and Durable, whose own are `pi.user`, `pi.generation`, ...): other plugins never name anything `pi.…`.
-This is a convention, not checked. No `package.json` names a plugin, and nothing checks at registration that a plugin
-declares only its own names: a clash shows as Chord's "served twice" or a registry's duplicate report.
+name (`pi.markdown-documents.document`). The plugin name is its manifest's: `plugin.json`'s `name` is the plugin's
+identity, and its maker in `plugin.ts` repeats it, `markdownDocumentsPlugin = plugin("pi.markdown-documents")`
+([target-api.md](target-api.md) §2, "Names"; [plugins.md](plugins.md) §1, "The manifest"). A plugin name is plain:
+dot-separated parts, at most 128 characters (a view id is at most 256), its author's to make unique (`acme.polls`; dots
+namespace it); a built-in's is `pi.<folder>`, the base's own names are `pi.<short>`, and no plugin is named `pi`.
+**`pi.` and `earendil.` are reserved for Pi's shipped plugins** (the base, the built-in plugins and Durable, whose own
+are `pi.user`, `pi.generation`, ...). This is checked: p4 judges every plugin folder at each discovery, before
+anything of it is built, and refuses one with no `plugin.json` or a bad name, one under `pi` or `earendil` outside the
+shipped plugins, every folder of a name two folders claim, and one whose maker names another plugin than its manifest
+(plugins.md §1). What is not checked: at registration, that a plugin declares only names under its own; a clash there
+shows as Chord's "served twice" or a registry's duplicate report.
 
 **Kebab case.** Every part of a plugin name and every short name made through `<plugin>Plugin.x(short)` (kinds,
 workspace kinds, interfaces, stores, tables, documents, registries, jobs, marks, Selections, entries, views, apps, ids,

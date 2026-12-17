@@ -9,6 +9,7 @@ export const catalog = {
 	messages: {
 		agentTitle: "Agent",
 		defaultsTitle: "Sitzungsvorgaben",
+		defaultsFolderNotPlaced: "Der Ordner wurde auf seinem Rechner nicht gefunden.",
 		defaultsHidden:
 			"Hier deaktiviert: Neue Sitzungen beginnen hier mit den eingebauten Vorgaben (kein Modell ausgewählt, dein Benutzerordner, geteilt).",
 		sessionTitle: "Sitzung",
@@ -34,6 +35,7 @@ export const catalog = {
 		modelNotOfferedHere:
 			"Dies konnte nicht erstellt werden: Das Modell wird hier nicht mehr angeboten. Wähle ein anderes.",
 		notFullPath: "Der Ordner muss ein vollständiger Pfad sein.",
+		scratchNoMachine: "Dieser Rechner ist nicht da, daher kann dort kein Scratch-Ordner angelegt werden.",
 		workEnded: "Die Arbeit dieser Sitzung ist beendet: Sie wurde archiviert oder entfernt.",
 		noRecent: "Nur Personen haben zuletzt verwendete Ordner.",
 		noModelYet: "Melde dich mit ChatGPT, Claude, Copilot oder einem API-Schlüssel an, um eine Sitzung zu starten.",
@@ -50,7 +52,7 @@ export const catalog = {
 		whereItWorks: "Wo die Sitzung arbeitet",
 		thisDevice: "Dieses Gerät",
 		machineFolder: (first: string, second: string) => `${first} · ${second}`,
-		onJoiner: "auf",
+		atJoiner: "auf",
 		machineHeading: "Rechner",
 		otherMachines: "Andere Rechner",
 		folderOnMachine: (machine: string) => `Ordner auf ${machine}`,
@@ -61,6 +63,10 @@ export const catalog = {
 		current: "Aktuell",
 		noMachine: "Kein Rechner, auf dem du hier arbeiten darfst, ist online.",
 		browse: "Durchsuchen…",
+		scratchFolder: "Scratch-Ordner",
+		placeFolder: (name: string) => `Ordner von ${name}`,
+		aScratchFolder: "Scratch-Ordner",
+		scratchNote: "Ein neuer leerer Ordner, für jede Sitzung angelegt",
 		whereItRuns: "Wo die Sitzung läuft",
 		cardMoving: "Wird verschoben nach",
 		cardMoved: "Verschoben nach",
@@ -106,5 +112,7 @@ export const catalog = {
 		defaultModel: "Standardmodell festlegen…",
 		defaultLocation: "Standardort ändern…",
 		defaultForNew: "Standard für neue Sitzungen hier",
+		defaultsWhere: "Vorgaben festlegen für",
+		underAMinute: "jetzt",
 	} satisfies Partial<MessagesOf<typeof messages>>,
 } satisfies Translation;

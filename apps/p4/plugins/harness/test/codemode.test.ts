@@ -198,7 +198,7 @@ describe("kind tools behind code mode", () => {
 		const agent = await (await harness.durable.conversation(ROOT_CONVERSATION_ID, context))!.agent(context);
 		assert.deepEqual(
 			agent.tools.map(({ name }) => name),
-			["codemode", "history_handoff"],
+			["codemode", "handoff"],
 		);
 		assert.ok(agent.callable.some(({ name }) => name === "test__shelf__list"));
 		const result = await scriptResult(harness.durable);
@@ -305,7 +305,8 @@ describe("kind tools behind code mode", () => {
 			'<codemode>\nNamespaces of tools scripts can call; a namespace is not a tool, api("<namespace>") shows its tools:\n' +
 				"- pi__things__workspace: What you can reach: things here and from above, and the workspaces you have " +
 				"a role in; showing a thing to the people viewing the session; renaming the session, a place or a thing; " +
-				"removing a place or a thing; archiving and restoring a place.\n" +
+				"removing a place or a thing; archiving and restoring a place; moving a place or a thing to another place; " +
+				"asking people questions in this session and checking their status.\n" +
 				"</codemode>",
 		);
 	});
@@ -319,7 +320,7 @@ describe("kind tools behind code mode", () => {
 		]);
 		assert.equal(await ask(harness, "peek", "r-peek"), "done");
 		const agent = await (await harness.durable.conversation(ROOT_CONVERSATION_ID, context))!.agent(context);
-		assert.deepEqual(agent.tools.map(({ name }) => name).sort(), ["codemode", "history_handoff", "shelf__peek"]);
+		assert.deepEqual(agent.tools.map(({ name }) => name).sort(), ["codemode", "handoff", "shelf__peek"]);
 		// The model knows the tool from its own list; the section says only what a script gets from it.
 		const section = await codemodeSection(harness.durable);
 		assert.match(

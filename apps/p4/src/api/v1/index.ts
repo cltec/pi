@@ -561,6 +561,7 @@ export {
 } from "../../things/contract.ts";
 export { covers } from "../../things/declaration.ts";
 export { DefaultApp } from "../../things/default-app.ts";
+export { FilePolicy, FilePolicyRow, PolicyValuesView } from "../../things/file-policy.ts";
 // Names sorted and matched by words, one rule on every host.
 export {
 	compareNames,
@@ -640,6 +641,29 @@ export {
 } from "../../things/plugin-info.ts";
 // The device policy's restrictions as owners read them (target §4, "Policy").
 export { PolicyReport, PolicyReportView } from "../../things/policy-report.ts";
+export { PolicyValues } from "../../things/policy-values-report.ts";
+// This Pi's public origin, for addresses a page hands to someone else.
+export { PublicOrigin } from "../../things/public-origin.ts";
+export {
+	QuestionFields,
+	type RaisedRequest,
+	Request,
+	type RequestId,
+	RequestInbox,
+	RequestInboxPage,
+	type RequestOutcome,
+	type RequestView,
+	SessionRequestDelivery,
+	SessionRequestDeliveryResult,
+	SessionRequestPage,
+	SessionRequestReceipt,
+	SessionRequestRow,
+	SessionRequests,
+	SessionRequestWrites,
+} from "../../things/request-contract.ts";
+export { Question } from "../../things/request-question.ts";
+export { custom, everyone, first, majority, quorum } from "../../things/request-rules.ts";
+export type { RequestDeclaration, RequestType } from "../../things/request-type.ts";
 export type { Audience } from "../../things/rung-table.ts";
 export {
 	admin,
@@ -772,8 +796,9 @@ export {
 	parseKey,
 	stepText,
 } from "./shared/key-names.ts";
+export { isLoopback } from "./shared/loopback.ts";
 // What `p4 plugin new` and the agents' tool ask for, and the repository the scaffold made (target §6).
-export { MadePlugin, NewPluginArgs } from "./shared/new-plugin.ts";
+export { dashedNameWarning, MadePlugin, NewPluginArgs } from "./shared/new-plugin.ts";
 // `plugin()`, the one way a plugin makes a name, and what its `preference` declares.
 export { kindNameOf, type Plugin, type Preference, plugin } from "./shared/plugin.ts";
 // A plugin's manifest (`plugin.json`), its bounds, where a plugin comes from, a plugin's text file as read (target §21).
@@ -799,11 +824,13 @@ export {
 	PluginMarks,
 	PluginOnOff,
 	PluginRow,
+	PluginRowKey,
 	PluginSourceKey,
 	PluginSwitch,
 	PluginsPolicy,
 	PluginVerdict,
 	ProblemRow,
+	RecheckAnswer,
 	RequiredWhy,
 	Rollout,
 	RunningHost,
@@ -816,7 +843,9 @@ export {
 	SwitchLock,
 	SwitchRefusal,
 	SwitchRequest,
+	shadowedInStack,
 	shownVersion,
+	switchedOff,
 	UpdateCheck,
 } from "./shared/plugin-state.ts";
 // What went wrong, as plugins show it to the person.

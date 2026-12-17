@@ -13,6 +13,44 @@ export const page = thingsPlugin.messages(
 	{
 		en: {
 			general: "General",
+			requestReviewRole: "Give role…",
+			requestRoleTitle: (role: string) => `${role} access for an agent`,
+			requestGiveRole: "Give role",
+			requestReviewMake: "Make…",
+			requestMakeTitle: (name: string) => (name ? `Make ${name}` : "Make a thing"),
+			requestWhere: "Where",
+			requestKind: "Kind",
+			requestAnswered: "You already answered",
+			requestSettled: "Settled",
+			requestReadOnly: "Unavailable to answer",
+			requestOtherType: "You can't answer this type of request from the Inbox yet.",
+			questionCard: "Question",
+			requestLoading: "Loading…",
+			requestAgent: "Agent",
+			requestTitle: "Request",
+			requestAsked: "Agent sent a request",
+			requestOpen: "Waiting for an answer",
+			requestResolved: "Answered",
+			requestDeclined: "Declined",
+			requestExpired: "Expired",
+			requestClosed: "Closed",
+			requestAllow: "Allow",
+			requestYes: "Yes",
+			requestNo: "No",
+			requestAnswerFailed: "Couldn't send your answer. Check the request and try again.",
+			requestInvalidAnswer: "Enter an answer of 1 to 4,000 characters or select one of the offered answers.",
+			questionAsked: "Agent asked a question",
+			questionAsking: "Asking a question",
+			questionReply: "Question reply",
+			questionAnswer: "Your answer",
+			questionSubmit: "Submit",
+			questionSubmitting: "Submitting…",
+			requestDecline: "Decline",
+			requestSendFailed: "Couldn't send your response. Check the request and try again.",
+			questionResolved: "Question answered",
+			questionDeclined: "Question declined",
+			questionExpired: "Question expired",
+			questionClosed: "Question closed",
 			name: "Name",
 			rename: "Rename",
 			opensWith: "Opens with",
@@ -60,7 +98,25 @@ export const page = thingsPlugin.messages(
 			blockedApplying: "Being applied",
 			blockedUnapplied: (by: string): string =>
 				by === "organization" ? "Your organization's policy can't be applied" : "Device policy can't be applied",
-			blockedNotAppliedHere: "Not applied here",
+			blockedNotAppliedHere: (by: string): string =>
+				by === "pi"
+					? "Not applied here: set in pi.json"
+					: by === "organization"
+						? "Not applied here: set by your organization's policy"
+						: "Not applied here: set by device policy",
+			// What the config files fix on a seeded kind's thing (target §4, "a seeded kind's values and locks").
+			lockedBy: (by: string): string =>
+				by === "pi"
+					? "Set in pi.json"
+					: by === "organization"
+						? "Set by your organization's policy"
+						: "Set by device policy",
+			defaultsFrom: (by: string, fields: string): string =>
+				by === "pi"
+					? `Default from pi.json: ${fields}`
+					: by === "organization"
+						? `Default from your organization's policy: ${fields}`
+						: `Default from device policy: ${fields}`,
 			notAvailable: "Not available",
 			// An app drawing a place it can't show (`app-cannot-show.tsx`): its line and the ways on.
 			appCannotShow: (app: string, place: string) => `${app} can't show ${place}.`,
@@ -80,6 +136,7 @@ export const page = thingsPlugin.messages(
 			overrideOffer: (title: string) => `${title} · Override here`,
 			make: "Make",
 			nameMissing: "Give it a name.",
+			nameTooLong: (max: number) => `Use at most ${max} characters for the name.`,
 			// The make step's back control to the list of kinds, and a kind this reader may not make here.
 			allKinds: "All kinds",
 			notOffered: "You may not make this here.",
@@ -118,6 +175,7 @@ export const page = thingsPlugin.messages(
 			groupNone: "None",
 			createLink: "Create link",
 			inviteLinkOnce: "Copy it now: the link shows only this once.",
+			inviteLinkLocal: "This link works only on this device: this Pi has no address others can reach.",
 			inviteLink: "The invite link",
 			inviteLinkFor: (note: string) => `The invite link (${note})`,
 			copy: "Copy",

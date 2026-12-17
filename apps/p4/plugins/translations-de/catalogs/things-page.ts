@@ -10,6 +10,44 @@ export const catalog = {
 	locale: "de",
 	messages: {
 		general: "Allgemein",
+		requestReviewRole: "Rolle vergeben…",
+		requestRoleTitle: (role: string) => `Rolle „${role}“ für einen Agenten`,
+		requestGiveRole: "Rolle vergeben",
+		requestReviewMake: "Erstellen…",
+		requestMakeTitle: (name: string) => (name ? `${name} erstellen` : "Etwas erstellen"),
+		requestWhere: "Wo",
+		requestKind: "Art",
+		requestAnswered: "Du hast bereits geantwortet",
+		requestSettled: "Abgeschlossen",
+		requestReadOnly: "Eine Antwort ist nicht möglich",
+		requestOtherType: "Diese Art von Anfrage kannst du noch nicht im Posteingang beantworten.",
+		questionCard: "Frage",
+		requestLoading: "Wird geladen…",
+		requestAgent: "Agent",
+		requestTitle: "Anfrage",
+		requestAsked: "Agent hat eine Anfrage gestellt",
+		requestOpen: "Wartet auf eine Antwort",
+		requestResolved: "Beantwortet",
+		requestDeclined: "Abgelehnt",
+		requestExpired: "Abgelaufen",
+		requestClosed: "Abgeschlossen",
+		requestAllow: "Erlauben",
+		requestYes: "Ja",
+		requestNo: "Nein",
+		requestAnswerFailed: "Deine Antwort konnte nicht gesendet werden. Prüfe die Anfrage und versuche es erneut.",
+		requestInvalidAnswer: "Gib eine Antwort mit 1 bis 4.000 Zeichen ein oder wähle eine der vorgegebenen Antworten.",
+		questionAsked: "Agent hat eine Frage gestellt",
+		questionAsking: "Agent stellt eine Frage",
+		questionReply: "Antwort auf eine Frage",
+		questionAnswer: "Deine Antwort",
+		questionSubmit: "Absenden",
+		questionSubmitting: "Wird abgesendet…",
+		requestDecline: "Ablehnen",
+		requestSendFailed: "Deine Rückmeldung konnte nicht gesendet werden. Prüfe die Anfrage und versuche es erneut.",
+		questionResolved: "Frage beantwortet",
+		questionDeclined: "Frage abgelehnt",
+		questionExpired: "Frage abgelaufen",
+		questionClosed: "Frage geschlossen",
 		name: "Name",
 		rename: "Umbenennen",
 		opensWith: "Öffnen mit",
@@ -52,7 +90,24 @@ export const catalog = {
 			by === "organization"
 				? "Die Richtlinie deiner Organisation kann nicht angewendet werden"
 				: "Die Geräterichtlinie kann nicht angewendet werden",
-		blockedNotAppliedHere: "Hier nicht angewendet",
+		blockedNotAppliedHere: (by: string) =>
+			by === "pi"
+				? "Hier nicht angewendet: in pi.json festgelegt"
+				: by === "organization"
+					? "Hier nicht angewendet: durch die Richtlinie deiner Organisation festgelegt"
+					: "Hier nicht angewendet: durch die Geräterichtlinie festgelegt",
+		lockedBy: (by: string) =>
+			by === "pi"
+				? "In pi.json festgelegt"
+				: by === "organization"
+					? "Durch die Richtlinie deiner Organisation festgelegt"
+					: "Durch die Geräterichtlinie festgelegt",
+		defaultsFrom: (by: string, fields: string) =>
+			by === "pi"
+				? `Standard aus pi.json: ${fields}`
+				: by === "organization"
+					? `Standard aus der Richtlinie deiner Organisation: ${fields}`
+					: `Standard aus der Geräterichtlinie: ${fields}`,
 		notAvailable: "Nicht verfügbar",
 		appCannotShow: (app: string, place: string) => `${app} kann ${place} nicht anzeigen.`,
 		openDefault: "Mit Standardansicht öffnen",
@@ -69,6 +124,7 @@ export const catalog = {
 		overrideOffer: (title: string) => `${title} · Hier überschreiben`,
 		make: "Erstellen",
 		nameMissing: "Gib einen Namen ein.",
+		nameTooLong: (max: number) => `Verwende für den Namen höchstens ${max} Zeichen.`,
 		allKinds: "Alle Typen",
 		notOffered: "Du darfst dies hier nicht erstellen.",
 		privateChoice: "Privat",
@@ -104,6 +160,8 @@ export const catalog = {
 		groupNone: "Keine",
 		createLink: "Link erstellen",
 		inviteLinkOnce: "Kopiere ihn jetzt: Der Link wird nur einmal angezeigt.",
+		inviteLinkLocal:
+			"Dieser Link funktioniert nur auf diesem Gerät: Dieses Pi hat keine Adresse, die andere erreichen.",
 		inviteLink: "Der Einladungslink",
 		inviteLinkFor: (note: string) => `Der Einladungslink (${note})`,
 		copy: "Kopieren",

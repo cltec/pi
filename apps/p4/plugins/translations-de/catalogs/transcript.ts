@@ -62,6 +62,8 @@ export const catalog = {
 		handoff: "Kontext übergeben",
 		reset: "Neuer Kontext",
 		compacting: "Kontext wird zusammengefasst…",
+		cancelCompaction: "Abbrechen",
+		cancelCompactionLabel: "Zusammenfassen abbrechen",
 		stopped: "Angehalten",
 		answerFailed: "Die Antwort ist fehlgeschlagen",
 		runFailed: "Der Durchlauf endete ohne Antwort",
@@ -182,6 +184,7 @@ export const catalog = {
 				? `${failed[0]?.name} wurde nicht hochgeladen: ${sentence(failed[0]?.why ?? "")}`
 				: `${failed.length} Dateien wurden nicht hochgeladen: ${failed.map(({ name, why }) => `${name} (${why})`).join(", ")}.`,
 		retry: "Erneut versuchen",
+		retryGone: "wohin sie hochgeladen werden sollte, ist hier nicht mehr verfügbar; hänge sie erneut an",
 		uploadStranded: (names: readonly string[]) =>
 			names.length === 1
 				? `Nicht gesendet: Das Hochladen von ${names[0]} begann vor einem Update. Sende, sobald die Datei angekommen ist, oder entferne sie.`

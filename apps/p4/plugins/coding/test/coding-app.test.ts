@@ -33,9 +33,9 @@ describe("the coding app", { skip: BROWSER_SKIP }, () => {
 			assert.equal(await browser.evaluate("location.search"), "?app=pi.coding.app");
 			await browser.screenshot(join(SHOTS, "coding-session-phone.png"));
 			await w.page.open(w.at([w.pi, w.p3]));
-			// The project's start: a new session there starts in the project's folder (This device, the only machine, unnamed).
+			// The project's start: a new session there starts in the project's folder (unnamed, "Change folder" beside it).
 			await browser.wait(
-				`document.querySelector("[data-coding-project] [data-sessions-location]")?.textContent === "p3"`,
+				`document.querySelector("[data-coding-project] [data-coding-start-change-folder]") !== null`,
 			);
 			await browser.screenshot(join(SHOTS, "coding-project-phone.png"));
 			await w.page.open(w.at([w.pi]));
@@ -116,7 +116,7 @@ describe("the coding app's main area", { skip: BROWSER_SKIP }, () => {
 			await browser.settled("[data-coding-drawer]");
 			await browser.wait(`document.querySelector("[data-coding-drawer] [data-coding-rail]") !== null`);
 			await browser.settled("[data-coding-drawer]");
-			await browser.click(`[data-coding-drawer] [data-coding-row='${w.deployFix}'] ~ [data-coding-more]`);
+			await browser.click(`[data-coding-drawer] [data-coding-item='${w.deployFix}'] [data-coding-more]`);
 			await browser.click("[data-coding-action='pi.coding.settings']");
 			const face = `[data-coding-hosted-settings] [data-things-workspace-settings="${w.deployFix}"]`;
 			await browser.wait(
@@ -257,8 +257,9 @@ describe("the coding app's main area", { skip: BROWSER_SKIP }, () => {
 			await pickHome(browser, folder);
 			await browser.wait(`document.querySelector("[data-things-make-go]:not([disabled])") !== null`);
 			await browser.click("[data-things-make-go]");
+			// The project made, its own folder Home: none named, "Change folder" beside it.
 			await browser.wait(
-				`document.querySelector("[data-coding-project] [data-sessions-location]")?.textContent === "Home"`,
+				`document.querySelector("[data-coding-project] [data-coding-start-change-folder]") !== null`,
 			);
 			assert.ok((await browser.evaluate<string>("location.search")) === "?app=pi.coding.app");
 			await browser.back();

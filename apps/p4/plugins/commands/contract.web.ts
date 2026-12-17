@@ -7,21 +7,21 @@
 
 import type { MessageData } from "@earendil-works/p4/v1";
 import { type Command, type CommandResult, SearchIcon, StepsIcon, useRegistry } from "@earendil-works/p4/v1/web";
-import { type ComponentType, type ReactNode, useContext, useLayoutEffect, useRef } from "react";
+import { type ComponentType, type ReactNode, useContext, useLayoutEffect, useRef, useState } from "react";
 import { messages } from "./messages.ts";
-import { commandsWeb, MenuInput, MenuQuery } from "./own.web.ts";
+import { commandsWeb, MenuInput, type MenuInputValue, MenuQuery } from "./own.web.ts";
 import { commandsPlugin } from "./plugin.ts";
 
 /**
  * Opens the command menu, and closes it when pressed again while it is open (handled at the page level, so it runs from
- * everywhere but an app keeping the reader in); `mod+shift+k` reaches it from a view that keeps its Ctrl chords off a
- * Mac (a terminal).
+ * everywhere but an app keeping the reader in); off a Mac also `mod+shift+k`, which reaches it from a terminal, where
+ * Ctrl+K is the program's.
  */
 export const OpenMenu: Command = {
 	id: commandsPlugin.id("open"),
 	title: messages.message("open"),
 	icon: SearchIcon,
-	keys: ["mod+k", { key: "mod+shift+k", inKeptViews: true }],
+	keys: ["mod+k", { key: "mod+shift+k", platform: "other" }],
 };
 
 /** Switches logging every key press to the page's console on and off (handled at the page level). */
@@ -69,20 +69,31 @@ export function useCommandMenuQuery(): string {
 /** What a menu page changes in the field: the query, as a continue sets it (a folder's path to list its subfolders). */
 export type CommandMenuInput = { readonly setQuery: (query: string) => void };
 
+/** The field outside the menu: it changes nothing and shows no chip. */
+const OUTSIDE: MenuInputValue = { setQuery: () => {}, chipPlace: () => 0, showChip: () => () => {} };
+
 /** The command menu's field for the page it shows; outside the menu it changes nothing. */
 export function useCommandMenuInput(): CommandMenuInput {
-	return useContext(MenuInput);
+	return useContext(MenuInput) ?? OUTSIDE;
 }
 
-/** A chip a menu page shows in the field after the pages' own (the machine a location page searches). */
+/**
+ * A chip a menu page shows in the field after the pages' own (the place whose session defaults a page changes, the
+ * machine a location page searches).
+ */
 export type CommandMenuChip = { readonly label: string; readonly onRemove: () => void };
 
 /**
- * Shows `chip` in the command menu's field while the calling page is drawn (`undefined`: none): the last chip, which
- * Backspace in the empty field removes (`onRemove`) before it goes up a page. Outside the menu it shows nothing.
+ * Shows `chip` in the command menu's field while the calling component is drawn (`undefined`: none). A page may show
+ * several, in the order their callers are drawn (a parent's before its children's), whatever order they show in: the
+ * last one is what Backspace in the empty field removes (`onRemove`) before it goes up a page. Outside the menu it
+ * shows nothing.
  */
 export function useCommandMenuChip(chip: CommandMenuChip | undefined): void {
-	const input = useContext(MenuInput);
+	const input = useContext(MenuInput) ?? OUTSIDE;
+	// Taken at the first render: React draws a parent before its children, so a page's chip comes before the chip of a
+	// part it draws (a location page's machine after the place it changes), even when the part's shows first.
+	const [place] = useState(() => input.chipPlace());
 	// The newest `onRemove`, read at the removal: a page's callback is new each render, the chip is not.
 	const remove = useRef(chip?.onRemove);
 	useLayoutEffect(() => {
@@ -91,8 +102,8 @@ export function useCommandMenuChip(chip: CommandMenuChip | undefined): void {
 	const label = chip?.label;
 	useLayoutEffect(() => {
 		if (label === undefined) return;
-		return input.showChip(label, () => remove.current?.());
-	}, [input, label]);
+		return input.showChip(place, label, () => remove.current?.());
+	}, [input, place, label]);
 }
 
 /** A page the menu opens on: its title (the chip that stands for it in the field) and what it draws. */

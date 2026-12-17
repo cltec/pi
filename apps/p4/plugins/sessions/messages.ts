@@ -7,6 +7,8 @@ export const messages = sessionsPlugin.messages({
 	en: {
 		agentTitle: "Agent",
 		defaultsTitle: "Session defaults",
+		// A session defaults value from the config files left out (`defaults-policy.ts`).
+		defaultsFolderNotPlaced: "The folder couldn't be found on its machine.",
 		// What hiding the session defaults from above means at a place (`thingPage`'s `hiddenLine`).
 		defaultsHidden:
 			"Disabled here: new sessions here start from the built-in defaults (no model chosen, your home folder, shared).",
@@ -36,6 +38,7 @@ export const messages = sessionsPlugin.messages({
 		modelNotOffered: "This model is not offered to this session.",
 		modelNotOfferedHere: "This could not be made: its model is not offered here any more. Choose another.",
 		notFullPath: "The folder must be a full path.",
+		scratchNoMachine: "That machine isn't here, so no scratch folder can be made on it.",
 		workEnded: "This session's work ended: it was archived or removed.",
 		noRecent: "Only a person has recent folders.",
 		// The first-login ask (`first-login.tsx`).
@@ -54,8 +57,8 @@ export const messages = sessionsPlugin.messages({
 		whereItWorks: "Where it works",
 		thisDevice: "This device",
 		machineFolder: (first: string, second: string) => `${first} · ${second}`,
-		/** A location in a sentence: "webshop on build-box", the word between the folder and the machine. */
-		onJoiner: "on",
+		/** A location in a sentence: "~/code/pi at build-box", the word between the folder and the machine. */
+		atJoiner: "at",
 		machineHeading: "Machine",
 		otherMachines: "Other machines",
 		folderOnMachine: (machine: string) => `Folder on ${machine}`,
@@ -66,6 +69,13 @@ export const messages = sessionsPlugin.messages({
 		current: "Current",
 		noMachine: "No machine you may work on here is online.",
 		browse: "Browse…",
+		// A scratch folder (`location-words.tsx`, `location-page.tsx`): a new empty folder made for each session.
+		scratchFolder: "Scratch folder",
+		/** The location page's group of a place's own folder, the way back to it. */
+		placeFolder: (name: string) => `${name}'s folder`,
+		/** A scratch folder in a sentence: "Work on Pi in a scratch folder at build-box". */
+		aScratchFolder: "a scratch folder",
+		scratchNote: "A new empty folder, made for each session",
 		// Where a session runs (`session-location.tsx`).
 		whereItRuns: "Where it runs",
 		// The agents' edit of their session's card (`web.tsx`): a move, or the settings it changes.
@@ -116,7 +126,10 @@ export const messages = sessionsPlugin.messages({
 		defaultModel: "Set default model…",
 		defaultLocation: "Change default location…",
 		defaultForNew: "Default for new sessions here",
+		defaultsWhere: "Set the defaults of",
 		/** A failure's words as they came, the heading of a page that couldn't list. */
 		errorText: (text: string) => `${text}`,
+		// How long ago (`time-ago.ts`) for under a minute, where a count would read "0m".
+		underAMinute: "now",
 	},
 });

@@ -24,6 +24,7 @@ import {
 import { ThingPages, useOpenThing, WorkspacePages } from "@earendil-works/p4/v1/web/kit";
 import { useMemo, useState } from "react";
 import { ErrorLine } from "./error-line.tsx";
+import type { LockedSeeds } from "./file-policy-lines.tsx";
 import { useKindsData } from "./kinds-data.ts";
 import { page } from "./page-messages.ts";
 import { useSheetActions } from "./row-actions.ts";
@@ -38,12 +39,14 @@ import { INFO } from "./workspace-info.ts";
 export function ThingRowSheet({
 	workspace,
 	row,
+	locked,
 	destination,
 	from,
 	onClose,
 }: {
 	readonly workspace: WorkspaceId;
 	readonly row: ManagedRow;
+	readonly locked: LockedSeeds;
 	readonly destination: "settings" | "view";
 	readonly from: string;
 	readonly onClose: () => void;
@@ -60,7 +63,7 @@ export function ThingRowSheet({
 	const hide = ready?.can.hide;
 	// What the sheet offers, by the rule a row asks before giving its ⋯.
 	const asked = useMemo(() => [row], [row]);
-	const shows = useSheetActions(workspace, asked, destination)(row);
+	const shows = useSheetActions(workspace, asked, destination, locked)(row);
 	// The note follows the kind, not the offer: one of an `override` kind hides its kind also where Override here isn't
 	// offered (session defaults in a session).
 	const overrides = useKindsData(KINDS)?.kinds[row.kind]?.override === true;
@@ -83,7 +86,7 @@ export function ThingRowSheet({
 						: move === undefined
 							? undefined
 							: t("deleteNote")
-				: hide === undefined
+				: !shows.hide
 					? undefined
 					: overrides
 						? hiddenLine
@@ -264,7 +267,7 @@ export function blockedLine(block: RowBlock): MessageData {
 		case "unapplied":
 			return page.message("blockedUnapplied", by);
 		case "locked":
-			return page.message("blockedNotAppliedHere");
+			return page.message("blockedNotAppliedHere", by);
 		case "unregistered":
 		case "gone":
 			return page.message("notAvailable");

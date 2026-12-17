@@ -45,6 +45,7 @@ import {
 	defineThing as thingsKind,
 } from "../../../things/kind.ts";
 import { defineMark, type Mark, type MarkOptions, type MarkValue } from "../../../things/marks.ts";
+import { defineRequest, type RequestDeclaration, type RequestType } from "../../../things/request-type.ts";
 import { type PluginRole, pluginRole } from "../../../things/rungs.ts";
 import {
 	defineSelection,
@@ -134,6 +135,11 @@ export type Plugin<P extends string> = {
 	): ThingText<K, S>;
 	/** A workspace kind (target §8). */
 	workspace<const I extends Schema>(short: string, declaration: WorkspaceDeclaration<I>): WorkspaceKind<Static<I>>;
+	/** A type of request that a person may answer. */
+	request<const I extends Schema, const A extends Schema = Schema<Record<never, never>>, R = Static<A>>(
+		short: string,
+		declaration: RequestDeclaration<I, A, R>,
+	): RequestType<Static<I>, Static<A>>;
 	/** An interface (target §7). */
 	interface<
 		const S extends string,
@@ -265,6 +271,7 @@ export function plugin<const P extends string>(name: P): Plugin<P> {
 			return defineThingText(Kind, text, options ?? {}, { local, document: defineDocument });
 		},
 		workspace: (short, declaration) => defineWorkspace(id(short), declaration),
+		request: (short, declaration) => defineRequest(id(short), declaration),
 		interface: (short, declaration) => thingsInterface(id(short), declaration, remote),
 		// The declaration is `local`'s (`remote`'s) own for the full name, which TypeScript can't infer again through the
 		// definer's `NoInfer` parts.
@@ -352,7 +359,15 @@ function viewIdOf(name: string, id: string): string {
  */
 function kebab(part: string): boolean {
 	// A function, not a constant: the things layer calls `plugin()` while this module is still loading.
-	return /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(part);
+	return new RegExp(`^${kebabPart()}$`).test(part);
+}
+
+/**
+ * One kebab-case part of a name, as a regular expression's source (no anchors): `kebab`'s rule, and the manifest
+ * schema's name pattern built from it. Not exported from `/v1`.
+ */
+export function kebabPart(): string {
+	return "[a-z][a-z0-9]*(-[a-z0-9]+)*";
 }
 
 /**

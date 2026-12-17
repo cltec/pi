@@ -1,8 +1,8 @@
 // The chrome plugin's web facet: the page's root (`PageRoot`, the frame), the components and editors it offers, the
-// owner's Plugins app and the person's own modal route. Its page holds (`Me`, Pi, the owner's `pi.control.plugins`, the appearance) are held from
-// the page's start for its life.
+// owner's Plugins app and the person's own modal route (and the rows of its profile, `ProfileValueRow`). Its page holds
+// (`Me`, Pi, the owner's `pi.control.plugins`, the appearance) are held from the page's start for its life.
 
-import { defineFacet, PI_WORKSPACE, Translations } from "@earendil-works/p4/v1";
+import { contribute, defineFacet, PI_WORKSPACE, Translations } from "@earendil-works/p4/v1";
 import {
 	appView,
 	Components,
@@ -15,7 +15,7 @@ import {
 	useWorkspace,
 } from "@earendil-works/p4/v1/web";
 import { modalRouteView, PageRoot } from "@earendil-works/p4/v1/web/kit";
-import { preferenceView } from "@earendil-works/p4/v1/web/preferences";
+import { ProfileValueRow, preferenceView } from "@earendil-works/p4/v1/web/preferences";
 import { AppTilesPart } from "./app-tiles.tsx";
 import { ChromeCommandsHold, chromeCommands } from "./commands.tsx";
 import {
@@ -34,11 +34,14 @@ import { Language } from "./language-preference.ts";
 import { MeModalRoutePart } from "./me-modal-route.tsx";
 import { messages } from "./messages.ts";
 import { PersonInitialPart } from "./person-initial.tsx";
+import { chromePlugin } from "./plugin.ts";
 import { OwnerPluginsHold } from "./plugins-chip.tsx";
 import { PluginsCommandsHold, pluginsCommands } from "./plugins-commands.tsx";
 import { PluginsAppView, PluginsSettingRow } from "./plugins-page.tsx";
 import { pluginsRoute } from "./plugins-route.ts";
+import { PolicySettingRow } from "./policy-page.tsx";
 import { Theme } from "./preferences.ts";
+import { SettingValueRow } from "./setting-row.tsx";
 import { TextBigger, TextReset, TextSizeHold, TextSmaller } from "./text-size.tsx";
 import { AppearanceHold, ThemePicker } from "./theme.tsx";
 import { TitleBarItemPart, TitleBarTitlePart } from "./title-bar-items.tsx";
@@ -51,9 +54,14 @@ export default defineFacet((host, self) => {
 		componentOf(TitleBarTitle, TitleBarTitlePart),
 		componentOf(AppTiles, AppTilesPart),
 		componentOf(PersonInitial, PersonInitialPart),
+		componentOf(ProfileValueRow, SettingValueRow),
 	]);
 	self.contribute(Translations, messages.translations);
 	self.contribute(PiSettings, { key: "plugins", order: 10, component: PluginsSettingRow });
+	// A facet contributes a registry once: the Policy row through an object of its own.
+	contribute(host, chromePlugin.id("policy-row"), (object) => {
+		object.contribute(PiSettings, { key: "policy", order: 11, component: PolicySettingRow });
+	});
 	modalRouteView(self, { id: MeModalRoute, component: MeModalRoutePart, route: meRoute });
 	appView(self, {
 		id: PluginsApp,

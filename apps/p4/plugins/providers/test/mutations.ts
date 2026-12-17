@@ -73,15 +73,15 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "OpenRouter's list is built from the shipped models' time while no pi.dev catalog is in use",
 		file: `${P}/provider-catalog.ts`,
-		find: "const NO_REMOTE: RemoteModels = { models: [], catalogAt: SHIPPED_AT };",
-		replace: "const NO_REMOTE: RemoteModels = { models: [], catalogAt: 0 };",
+		find: "const NO_REMOTE: RemoteModels = { models: [], typed: [], catalogAt: SHIPPED_AT };",
+		replace: "const NO_REMOTE: RemoteModels = { models: [], typed: [], catalogAt: 0 };",
 		tests: [`${P}/test/account-catalog.test.ts`],
 		fails: "built from the shipped models",
 	},
 	{
 		rule: "a catalog left behind goes as the store opens",
 		file: `${P}/model-provider-store.ts`,
-		find: "if ((await read(provider, ctx))?.token !== token) stale.push(provider);",
+		find: "if (row === undefined || (!isKeyValueSource(token) && row.token !== token)) stale.push(provider);",
 		replace: "",
 		tests: [`${P}/test/account-catalog.test.ts`],
 		fails: "gone as the store opened",
@@ -209,13 +209,6 @@ const MUTATIONS: readonly Mutation[] = [
 		fails: "over a key source that changed",
 	},
 	{
-		rule: "ERNDL-1422: a sign-in again needs the default route",
-		file: `${P}/model-provider-store.ts`,
-		find: '(mode.kind === "replace" && !sameRoute(route, DEFAULT_ROUTE)) ||',
-		replace: "",
-		tests: [`${P}/test/store-configuration.test.ts`],
-	},
-	{
 		rule: "ERNDL-1422: a sign-in at a revision needs the configuration still at it",
 		file: `${P}/model-provider-store.ts`,
 		find: '(mode.kind === "at" && revision !== mode.revision);',
@@ -239,7 +232,7 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "ERNDL-1422: a request's key source and revision are read again after its key was resolved",
 		file: `${P}/model-provider-store.ts`,
-		find: "sameKeySource(before.row, after.row) &&\n\t\t\t\t\t\tbefore.fileKey === after.fileKey &&\n\t\t\t\t\t\tbefore.config.revision === after.config.revision",
+		find: "sameKeySource(before.row, after.row) &&\n\t\t\t\t\t\tbefore.fileKey === after.fileKey &&\n\t\t\t\t\t\tbefore.setup.revision === after.setup.revision",
 		replace: "true",
 		tests: [`${P}/test/store-configuration.test.ts`],
 	},
@@ -428,8 +421,8 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "ERNDL-1422: a bound request carries pi-ai's provider id",
 		file: `${P}/held-provider.ts`,
-		find: "const sent = { ...defined.model, baseUrl: at.destination, provider: provider.id };",
-		replace: "const sent = { ...defined.model, baseUrl: at.destination };",
+		find: "const sent = { ...chat, baseUrl: at.destination, provider: provider.id };",
+		replace: "const sent = { ...chat, baseUrl: at.destination };",
 		tests: [`${P}/test/models-in-use.test.ts`],
 	},
 	{
@@ -950,9 +943,78 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "ERNDL-1422: a request naming no model is refused once a configuration is there",
 		file: `${P}/model-provider-store.ts`,
-		find: 'if (binding.kind === "none" && config.revision !== NO_CONFIG) {',
+		find: 'if (binding.kind === "none" && setup.revision !== NO_CONFIG) {',
 		replace: "if (false) {",
 		tests: [`${P}/test/store-configuration.test.ts`],
+	},
+	{
+		rule: "ERNDL-1422: a carried login never replaces an owner's key value",
+		file: `${P}/model-provider-store.ts`,
+		find: 'if (row.keyFrom === "config-value") continue;',
+		replace: "",
+		tests: [`${P}/test/store-configuration.test.ts`],
+	},
+	{
+		rule: "ERNDL-1422: a carried login of another route makes no default-route provider",
+		file: `${P}/restore-carry-over.ts`,
+		find: 'if (place.kind === "none" && !sameRoute(login.signedFor, undefined)) return undefined;',
+		replace: "",
+		tests: [`${P}/test/restore-carry-over.test.ts`],
+		fails: "never on the default route",
+	},
+	{
+		rule: "ERNDL-1422: a request whose configuration moves while it waits ends that wait and resolves from the newest",
+		file: `${P}/model-provider-store.ts`,
+		find: "() => moved.abort(),",
+		replace: "() => {},",
+		tests: [`${P}/test/store-configuration.test.ts`],
+		fails: "resolved again from the newest, no wait for the withdrawn",
+	},
+	{
+		rule: "ERNDL-1422: the wait for a stored credential's auth ends with the request's budget",
+		file: `${P}/stored-credential.ts`,
+		find: "result = await models.getAuth(pi.id, signal === undefined ? undefined : { signal });",
+		replace: "result = await models.getAuth(pi.id);",
+		tests: [`${P}/test/store-configuration.test.ts`],
+	},
+	{
+		rule: "ERNDL-1422: Edit as JSON saves at the revision it opened at",
+		file: `${P}/config-sheets.tsx`,
+		find: "configure.replaceConfig({ config: entry, revision: opened }, ctx),",
+		replace: "configure.replaceConfig({ config: entry, revision: config.revision }, ctx),",
+		tests: [`${P}/test/config-sheets.test.tsx`],
+	},
+	{
+		rule: "ERNDL-1422: a sign-in again is for the default route only",
+		file: `${P}/model-provider-store.ts`,
+		find: 'if (mode.kind === "replace" && !sameRoute(route, DEFAULT_ROUTE)) {',
+		replace: "if (false) {",
+		tests: [`${P}/test/compatible.test.ts`],
+	},
+	{
+		rule: "ERNDL-1422: the Bearer header wins over any case of Authorization",
+		// biome-ignore-start lint/suspicious/noTemplateCurlyInString: the source's own template, as text.
+		file: `${P}/provider-request.ts`,
+		find: "merged = mergeHeaders(merged, { Authorization: `Bearer ${key}` });",
+		replace: "merged = { ...merged, Authorization: `Bearer ${key}` };",
+		// biome-ignore-end lint/suspicious/noTemplateCurlyInString: the source's own template, as text.
+		tests: [`${P}/test/store-configuration.test.ts`],
+		fails: "one Authorization, the Bearer one",
+	},
+	{
+		rule: "ERNDL-1422: a queued request's model revision is checked in its turn, before its key resolves",
+		file: `${P}/model-provider-store.ts`,
+		find: 'if (binding.kind === "model") await modelAt(before.row, binding, budget, ctx);',
+		replace: "",
+		tests: [`${P}/test/store-configuration.test.ts`],
+		fails: "its command never ran",
+	},
+	{
+		rule: "ERNDL-1422: a key value's own list is kept across a restart while that is still the key",
+		file: `${P}/model-provider-store.ts`,
+		find: "if (row === undefined || (!isKeyValueSource(token) && row.token !== token)) stale.push(provider);",
+		replace: "if (row === undefined || row.token !== token) stale.push(provider);",
+		tests: [`${P}/test/account-catalog.test.ts`],
 	},
 ];
 

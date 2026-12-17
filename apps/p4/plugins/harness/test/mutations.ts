@@ -16,9 +16,34 @@ const INSTALLED = [`${H}/test/installed-tool.test.ts`];
 const CONTRACT = [`${H}/test/contract.test.ts`];
 const SENDERS = [`${H}/test/senders.test.ts`];
 const HISTORY = ["plugins/search/test/history-tools.test.ts"];
+const REQUEST_TOOLS = [`${H}/test/request-tools.test.ts`];
 
 /** The mutations, one per rule of the design. */
 const MUTATIONS: readonly Mutation[] = [
+	{
+		rule: "agent asks: a reused tool-call id on another task does not reuse the request",
+		file: "src/api/v1/worker/request-raise.ts",
+		find: "invocation: String(api.taskId),",
+		replace: 'invocation: "1",',
+		tests: REQUEST_TOOLS,
+		fails: "distinct durable invocations must have different request ids",
+	},
+	{
+		rule: "agent asks: an installed tool receives its Durable invocation",
+		file: `${H}/installed-tool.ts`,
+		find: "given.execute(args, api, withRequestInvocation(api, context))",
+		replace: "given.execute(args, api, context)",
+		tests: REQUEST_TOOLS,
+		fails: "needs an active harness tool invocation",
+	},
+	{
+		rule: "agent asks: the origin is the calling conversation, not the main conversation",
+		file: "src/api/v1/worker/request-raise.ts",
+		find: "conversation: String(api.conversationId)",
+		replace: 'conversation: "1"',
+		tests: ["plugins/sessions/test/request-delivery.test.ts"],
+		fails: "the request stores the active subagent conversation",
+	},
 	{
 		rule: "handoff: only the model can call it",
 		file: `${H}/handoff.ts`,
@@ -76,9 +101,17 @@ const MUTATIONS: readonly Mutation[] = [
 		fails: "no code mode section either",
 	},
 	{
+		rule: "hot swap: the base selection is kept only while its registry state lives",
+		file: `${H}/settings.ts`,
+		find: "new WeakMap<RegistrySnapshot, readonly Extension[]>()",
+		replace: "new Map<RegistrySnapshot, readonly Extension[]>()",
+		tests: SETTINGS,
+		fails: "keeps none the registry replaced since the last selection and follow",
+	},
+	{
 		rule: "subagents: a change of the installed tools reaches an allowlist at the next follow",
 		file: `${H}/settings.ts`,
-		find: "(from.installed === done.installed || !this.allowlists())",
+		find: "(from.installed === done.installed.deref() || !this.allowlists())",
 		replace: "true",
 		tests: SETTINGS,
 		fails: "a tool installed later in its namespace",
@@ -476,8 +509,8 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "§3: the same sections in a new list are the same prompt",
 		file: `${H}/agent-parts.ts`,
-		find: "sameList(a.result.prompt, b.result.prompt)",
-		replace: "a.result.prompt === b.result.prompt",
+		find: "sameList(a.prompt, b.prompt)",
+		replace: "a.prompt === b.prompt",
 		tests: PARTS,
 	},
 	{
@@ -979,22 +1012,22 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "code mode: a kind tool not marked direct is deferred (not named in the codemode section)",
 		file: `${H}/installed-tool.ts`,
-		find: '{ ...given, deferred: true, callers: ["tools"] }',
-		replace: '{ ...given, callers: ["tools"] }',
+		find: '{ ...bound, deferred: true, callers: ["tools"] }',
+		replace: '{ ...bound, callers: ["tools"] }',
 		tests: CODEMODE,
 	},
 	{
 		rule: "code mode: a kind tool not marked direct is for scripts only",
 		file: `${H}/installed-tool.ts`,
-		find: '{ ...given, deferred: true, callers: ["tools"] }',
-		replace: "{ ...given, deferred: true }",
+		find: '{ ...bound, deferred: true, callers: ["tools"] }',
+		replace: "{ ...bound, deferred: true }",
 		tests: INSTALLED,
 	},
 	{
 		rule: "code mode: a direct tool is installed as it is (offered to the model)",
 		file: `${H}/installed-tool.ts`,
-		find: "return tool.direct === true ? given :",
-		replace: "return false ? given :",
+		find: "return tool.direct === true ? bound :",
+		replace: "return false ? bound :",
 		tests: CODEMODE,
 	},
 	{

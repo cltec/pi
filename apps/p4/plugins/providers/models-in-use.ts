@@ -13,11 +13,15 @@
 // rows; any other failure is tried again at the next reconciliation. The harness configures a conversation only once
 // the part's providers offer its model: definition before configure.
 //
-// The providers plugin's own kinds' definitions come with their revisions (`WorkerDefinitions`): a request of them is
-// authorized for the revision it holds. Their catalog headers are kept apart from the model `Models` sees, so no part
+// Every definition comes through one read, `WorkerDefinitions`: the providers plugin's own kinds' tagged `bound`, with
+// the revision a request of them is authorized for; another plugin's kind's `plain`. Their catalog headers are kept apart from the model `Models` sees, so no part
 // of pi-ai folds them in; the held provider merges them once at dispatch. A new composition of such a provider's
 // account (`ModelProviderModels.defined`: its configuration changed a definition no row shows) fetches its models in
 // use again, as a new refresh time does.
+//
+// An image or classifier model is fetched for a call (`typed`), under the same Use rule on the server, of a provider
+// held with Use here; its definition is kept apart from the chat models' (no reconciliation drops it: no setting names
+// it), and fetched again only when a bound request of it is refused as stale.
 
 import {
 	type Api,
@@ -33,7 +37,7 @@ import {
 	withAbortSignal,
 	withCancel,
 } from "@earendil-works/p4/v1";
-import { hold } from "@earendil-works/p4/v1/worker";
+import { type AnyModel, hold, isModelType } from "@earendil-works/p4/v1/worker";
 import type { InterfaceHeld, SessionObjects, SessionSettings } from "@earendil-works/p4/v1/worker/harness";
 import { CompatibleStreams } from "./compatible-requests.ts";
 import {
@@ -46,7 +50,7 @@ import {
 } from "./contract.ts";
 import type { ModelProviderRequests } from "./contract.worker.ts";
 import { type Defined, heldProvider, type RequestWarming } from "./held-provider.ts";
-import { accountTypeOf, ModelProviderModels, NOT_OFFERED, WorkerDefinitions } from "./own.ts";
+import { ModelProviderModels, NOT_OFFERED, WorkerDefinitions } from "./own.ts";
 import { providersPlugin } from "./plugin.ts";
 
 /** A model provider held as the interface. */
@@ -87,6 +91,8 @@ type ProviderState = {
 	readonly definitions: Map<ModelId, { readonly defined: Defined; readonly rows: number }>;
 	readonly fetching: Map<ModelId, number>;
 	readonly refused: Map<ModelId, number>;
+	/** The fetches that failed otherwise (a link down), with their rows' number: tried again at the next reconciliation. */
+	readonly failed: Map<ModelId, number>;
 	list: readonly Model<Api>[] | undefined;
 };
 
@@ -105,8 +111,9 @@ export class ModelsInUse {
 	readonly #loaded = new WeakMap<ModelProviderRequests, Promise<Provider>>();
 	/** Each held model provider's pi-ai provider, while its reference is the same. */
 	#providers = new Map<ProviderId, { readonly ref: Held["ref"]; readonly provider: Provider }>();
+	/** The image and classifier models fetched for calls, by provider. */
+	readonly #typed = new Map<ProviderId, Map<ModelId, Defined>>();
 	/** Each held model provider's kind, as its provider was asked for (a thing's kind never changes). */
-	readonly #kinds = new Map<ProviderId, KindName>();
 	/** pi-ai's request code of each API a model on an API its provider doesn't stream uses, made at its first use. */
 	readonly #streams = new CompatibleStreams();
 	/** The parts' refreshes (`again`) and the waits for the next change (`ready`). */
@@ -185,12 +192,17 @@ export class ModelsInUse {
 
 	/** The provider of held model provider `held` (the same object while its reference is). */
 	provider(held: Held): Provider {
-		this.#kindIs(held.thing, held.kind);
 		const known = this.#providers.get(held.thing);
 		if (known?.ref === held.ref) return known.provider;
 		const provider = heldProvider(held, {
 			models: (thing) => this.models(thing),
-			definition: (thing, model) => this.#states.get(thing)?.definitions.get(model as ModelId)?.defined,
+			allModels: (thing) => [
+				...this.models(thing),
+				...Array.from(this.#typed.get(thing)?.values() ?? [], ({ model }) => model),
+			],
+			definition: (thing, model) =>
+				this.#states.get(thing)?.definitions.get(model as ModelId)?.defined ??
+				this.#typed.get(thing)?.get(model as ModelId),
 			redefined: (thing, model, revision, signal) => this.#redefined(thing, model as ModelId, revision, signal),
 			code: (kind) => this.#load(kind),
 			streams: (api) => this.#streams.of(api),
@@ -211,25 +223,40 @@ export class ModelsInUse {
 		this.#providers = kept;
 	}
 
-	/**
-	 * Model provider `provider` is of kind `kind`: one whose kind is known only now (or another) fetches its models in use
-	 * again, since whether they come with revisions depends on it.
-	 */
-	#kindIs(provider: ProviderId, kind: KindName): void {
-		if (this.#kinds.get(provider) === kind) return;
-		this.#kinds.set(provider, kind);
-		const state = this.#states.get(provider);
-		if (state === undefined) return;
-		state.rows++;
-		this.sync();
-	}
-
 	/** Model provider `provider`'s models as defined, under its id (the same array while its definitions are unchanged). */
 	models(provider: ProviderId): readonly Model<Api>[] {
 		const state = this.#states.get(provider);
 		if (state === undefined) return NONE;
-		state.list ??= [...state.definitions.values()].map(({ defined }) => defined.model);
+		// The settings name chat models alone: the rows offer no other.
+		state.list ??= [...state.definitions.values()].flatMap(({ defined }) =>
+			isModelType(defined.model, "chat") ? [defined.model] : [],
+		);
 		return state.list;
+	}
+
+	/**
+	 * Image or classifier model `model` of model provider `provider`, fetched now for a call (under the model provider's
+	 * id, the request's model for `Models`) under `SessionModels`' Use rule; refused while `SessionModels` isn't held, and
+	 * for a model the provider doesn't offer, or one the agents may not Use (`NOT_OFFERED`).
+	 */
+	async typed(provider: ProviderId, model: ModelId, context: Context): Promise<AnyModel> {
+		const held = this.#held;
+		if (held === undefined) throw stillLoading();
+		return (await this.#fetchTyped(held, provider, model, context)).model;
+	}
+
+	/** Fetches `provider`'s image or classifier `model` through `held` and keeps it for calls. */
+	async #fetchTyped(held: Attached, provider: ProviderId, model: ModelId, context: Context): Promise<Defined> {
+		const defined = await this.#definitionOf(held, provider, model, context);
+		if (isModelType(defined.model, "chat"))
+			throw new PluginError(NOT_OFFERED, `providers: ${model} of ${provider} is a chat model`);
+		let typed = this.#typed.get(provider);
+		if (typed === undefined) {
+			typed = new Map();
+			this.#typed.set(provider, typed);
+		}
+		typed.set(model, defined);
+		return defined;
 	}
 
 	/** `SessionModels` as held now (`undefined`: not yet, or no longer). */
@@ -256,13 +283,9 @@ export class ModelsInUse {
 				await this.#next(context);
 			} catch {
 				const loading = usable.map(({ thing }) => thing).filter((thing) => this.#loading(thing));
-				throw new PluginError(
-					providersPlugin.id("loading"),
-					`providers: the models of ${loading.join(", ")} are still loading`,
-					{
-						loading,
-					},
-				);
+				throw new PluginError(LOADING, `providers: the models of ${loading.join(", ")} are still loading`, {
+					loading,
+				});
 			}
 		}
 	}
@@ -281,6 +304,7 @@ export class ModelsInUse {
 				definitions: new Map(),
 				fetching: new Map(),
 				refused: new Map(),
+				failed: new Map(),
 				list: undefined,
 			};
 			this.#states.set(provider, state);
@@ -314,9 +338,10 @@ export class ModelsInUse {
 	#fetch(held: Attached, provider: ProviderId, state: ProviderState, model: ModelId): void {
 		const rows = state.rows;
 		state.fetching.set(model, rows);
+		state.failed.delete(model);
 		const current = () =>
 			this.#held === held && this.#states.get(provider) === state && state.fetching.get(model) === rows;
-		void this.#definitionOf(held, provider, model).then(
+		void this.#definitionOf(held, provider, model, held.context).then(
 			(found) => {
 				if (!current()) return;
 				state.fetching.delete(model);
@@ -336,43 +361,59 @@ export class ModelsInUse {
 				if (error instanceof PluginError && error.code === NOT_OFFERED) {
 					state.refused.set(model, rows);
 					this.sync();
-				} else this.#wake();
+				} else {
+					state.failed.set(model, rows);
+					this.#wake();
+				}
 			},
 		);
 	}
 
 	/**
-	 * `provider`'s `model` through `held`, under the model provider's id here: of the providers plugin's own kinds with
-	 * its revision and its catalog headers apart (`WorkerDefinitions`), of another kind as `SessionModels` defines it.
+	 * `provider`'s `model` through `held`'s `WorkerDefinitions`, under the model provider's id here: of the providers
+	 * plugin's own kinds with its revision and its catalog headers apart, of another kind as that kind defines it.
 	 */
-	async #definitionOf(held: Attached, provider: ProviderId, model: ModelId): Promise<Defined> {
-		const kind = this.#kinds.get(provider);
+	async #definitionOf(held: Attached, provider: ProviderId, model: ModelId, context: Context): Promise<Defined> {
 		// Granted to the session's own worker (`worker`): the only holder this runs as.
-		if (kind !== undefined && accountTypeOf(kind) !== undefined) {
-			const found = await held.definitions.definition!({ provider, model }, held.context);
-			// pi-ai's definition (`unknown` in the schema: the account made it from pi-ai's model).
-			const { headers, ...rest } = found.definition as Model<Api>;
-			return { model: { ...rest, provider }, revision: found.revision, headers };
-		}
-		const found = await held.ref.definition!({ provider, model }, held.context);
-		// pi-ai's definition, as the provider's kind gives it.
-		return { model: { ...(found as Model<Api>), provider }, revision: undefined, headers: undefined };
+		const found = await held.definitions.definition!({ provider, model }, context);
+		// pi-ai's definition (`unknown` in the schema: its kind or its account made it from pi-ai's model).
+		const { headers, ...rest } = found.definition as AnyModel;
+		if (found.kind === "plain") return { kind: "plain", model: { ...(found.definition as AnyModel), provider } };
+		return { kind: "bound", model: { ...rest, provider }, revision: found.revision, headers };
 	}
 
 	/**
-	 * Settles once `provider`'s `model` is no longer defined at `revision` (another definition, none, the provider gone);
-	 * rejects when `signal` ends first.
+	 * Settles once `provider`'s `model` is no longer defined at `revision` (another definition, none, the provider gone)
+	 * or can't be (its rows refused it, its fetch failed, its rows no longer followed): the caller reads the definition
+	 * then and refuses what it can't use; rejects when `signal` ends first.
 	 */
-	async #redefined(
-		provider: ProviderId,
-		model: ModelId,
-		revision: string | undefined,
-		signal: AbortSignal,
-	): Promise<void> {
+	async #redefined(provider: ProviderId, model: ModelId, revision: string, signal: AbortSignal): Promise<void> {
 		const context = withAbortSignal(signal, BACKGROUND_CONTEXT);
+		const typed = this.#typed.get(provider)?.get(model);
+		const held = this.#held;
+		if (typed !== undefined && this.#states.get(provider)?.definitions.has(model) !== true) {
+			// Fetched for a call: fetched again now, for no reconciliation follows it.
+			if (typed.kind !== "bound" || typed.revision !== revision) return;
+			if (held === undefined) throw stillLoading();
+			await this.#fetchTyped(held, provider, model, context);
+			return;
+		}
 		for (;;) {
-			const now = this.#states.get(provider)?.definitions.get(model);
-			if (now === undefined || now.defined.revision !== revision) return;
+			const state = this.#states.get(provider);
+			const now = state?.definitions.get(model);
+			if (
+				state === undefined ||
+				now === undefined ||
+				now.defined.kind !== "bound" ||
+				now.defined.revision !== revision
+			)
+				return;
+			if (
+				state.stop === undefined ||
+				state.refused.get(model) === state.rows ||
+				state.failed.get(model) === state.rows
+			)
+				return;
 			await this.#next(context);
 		}
 	}
@@ -416,6 +457,8 @@ export class ModelsInUse {
 		state.stop = undefined;
 		state.offered = undefined;
 		state.fetching.clear();
+		// A request waiting for a model's next definition ends: none comes while the rows aren't followed.
+		this.#wake();
 	}
 
 	/**
@@ -523,6 +566,14 @@ export class ModelsInUse {
 		}
 		return loading;
 	}
+}
+
+/** The code of a refusal while the session's models are still loading. */
+const LOADING = providersPlugin.id("loading");
+
+/** The refusal of a call while `SessionModels` isn't held. */
+function stillLoading(): PluginError {
+	return new PluginError(LOADING, "providers: the session's models are still loading");
 }
 
 /** Whether `a` and `b` are the same refresh time. */

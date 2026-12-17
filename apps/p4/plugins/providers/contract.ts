@@ -12,7 +12,6 @@ import {
 	int,
 	listOf,
 	lit,
-	type MessageData,
 	MessageSchema,
 	map,
 	method,
@@ -64,13 +63,11 @@ export const CompatibleApi = oneOf(...COMPATIBLE_APIS);
 /** An API a compatible endpoint speaks (see `COMPATIBLE_APIS`). */
 export type CompatibleApi = Static<typeof CompatibleApi>;
 
-/** Whether `api` is one a compatible endpoint speaks. */
-export function isCompatibleApi(api: string): api is CompatibleApi {
-	return (COMPATIBLE_APIS as readonly string[]).includes(api);
-}
-
 /** The provider type of a compatible endpoint's rows: no pi-ai provider has this id (a test pins it). */
 export const COMPATIBLE_TYPE = "compatible" as ProviderTypeId;
+
+/** A compatible endpoint's provider name, as everyone let in sees it: a stable label, never its address. */
+export const COMPATIBLE_NAME = "Compatible endpoint";
 
 /** A provider with no configuration's revision: its setup is the default one. */
 export const NO_CONFIG = "" as ConfigRevision;
@@ -107,19 +104,6 @@ export const KeyProblem = obj({
 
 /** What went wrong when a request resolved a provider's key or one of its headers (see `KeyProblem`). */
 export type KeyProblem = Static<typeof KeyProblem>;
-
-/** What `problem` says to people and agents, value-free: the variables it misses by name, never a value or a command. */
-export function problemMessage(problem: KeyProblem): MessageData {
-	const names = problem.variables.map((name) => `$${name}`).join(", ");
-	if (problem.kind === "stopped") return messages.message("keyStopped");
-	if (problem.in === "key") {
-		return problem.kind === "missing" ? messages.message("keyMissing", names) : messages.message("keyFailed");
-	}
-	const header = problem.header ?? "";
-	return problem.kind === "missing"
-		? messages.message("headerMissing", header, names)
-		: messages.message("headerFailed", header);
-}
 
 /**
  * What went wrong when the last request resolved a provider's key or one of its headers (`KeyProblem`; in memory, never
@@ -415,7 +399,7 @@ export const ModelProviderPromptCache = providersPlugin.remote("model-provider-p
 export const ModelProviderInput = obj({ attempt: AttemptId });
 
 /** A make's input: a person's finished sign-in (none only for a provider kept from a file: the server sets that). */
-export const ModelProviderInputV8 = obj({ attempt: opt(AttemptId) });
+const ModelProviderInputV8 = obj({ attempt: opt(AttemptId) });
 
 /** A model's fields as Settings and the `config` tool show them (pi-ai's `Model`, the parts the model sheet draws). */
 export const ModelFields = obj({
@@ -493,10 +477,10 @@ const SignInAtArgs = obj({ attempt: AttemptId, revision: ConfigRevision });
  * Configure (Admin's, for all: its maker, owners, agents a person gave Admin) gives `config`, `model` and the setters;
  * Sign in (Admin's, people) gives `signInAt`.
  */
-export const CONFIG_STATE = { config: ProviderConfigView };
+const CONFIG_STATE = { config: ProviderConfigView };
 
 /** A configurable model provider's methods (see `CONFIG_STATE`). */
-export const CONFIG_METHODS = {
+const CONFIG_METHODS = {
 	/** One model's effective and default values. */
 	model: method(obj({ model: ModelId }), ModelView),
 	/** Changes the connection's fields given (`null` clears one); answers the configuration as committed. */
@@ -510,7 +494,7 @@ export const CONFIG_METHODS = {
 };
 
 /** A configurable model provider's ticks (see `CONFIG_STATE`), whole: both Admin's (no `atLeast`). */
-export const CONFIG_TICKS = {
+const CONFIG_TICKS = {
 	configure: {
 		label: messages.message("tickConfigure"),
 		gives: ["config", "model", "setConnection", "setHeader", "setModel", "setOverride", "replaceConfig"],
@@ -547,7 +531,7 @@ export function builtInModelProvider(providerType: string) {
 			ticks: {},
 			input: ModelProviderInput,
 		})
-		.evolve((e) => e.addState("source", LoginSourceInfoV8))
+		.evolve((e) => e.addState("source", LoginSourceInfoV7))
 		.evolve((e) => e.state("source", LoginSourceInfoV3), { input: ModelProviderInputV3 })
 		.evolve((e) => e.state("source", LoginSourceInfoV7), { input: ModelProviderInput })
 		.evolve((e) => e, { implements: ModelProviderV2 })
@@ -621,6 +605,41 @@ export const ProviderRows = obj({ provider: ProviderId, name: str(), providerNam
 /** One model provider's models as a picker lists them (see `ProviderRows`). */
 export type ProviderRows = Static<typeof ProviderRows>;
 
+/** The types of models beside chat models a provider may offer: image generation and structured classifiers. */
+export const TypedModelType = oneOf("image", "classifier");
+
+/** A type of models beside chat models (see `TypedModelType`). */
+export type TypedModelType = Static<typeof TypedModelType>;
+
+/**
+ * One image or classifier model as a model provider offers it: its type, id and name, and what it takes and gives
+ * (`input`: pi-ai's input modalities, `text` and `image`; `output`, an image model's: `image`, perhaps `text`).
+ */
+export const TypedModelInfo = obj({
+	type: TypedModelType,
+	model: ModelId,
+	name: str(),
+	input: arr(str()),
+	output: opt(arr(str())),
+});
+
+/** One image or classifier model as a model provider offers it (see `TypedModelInfo`). */
+export type TypedModelInfo = Static<typeof TypedModelInfo>;
+
+/**
+ * One model provider's image or classifier models, as `SessionModels.typed` answers them: the model provider, its
+ * names (as `ProviderRows` has them) and the models.
+ */
+export const TypedProviderRows = obj({
+	provider: ProviderId,
+	name: str(),
+	providerName: str(),
+	models: arr(TypedModelInfo),
+});
+
+/** One model provider's image or classifier models (see `TypedProviderRows`). */
+export type TypedProviderRows = Static<typeof TypedProviderRows>;
+
 /**
  * A listed model provider as `SessionModels` lists it: the provider (its thing's id), its name as its row has it
  * (`ProviderRows`' `name`), and its place in the list (`at`, nearest last).
@@ -638,12 +657,13 @@ export type ListedProvider = Static<typeof ListedProvider>;
  * none (no such agents). `complete` once the agents' answers are in and every listed provider has its rows; while not,
  * only providers listed before stay listed (a provider is never listed before its models; what takes away applies at
  * once). The server and a session's own worker of its `own` list (`worker`) also get one model's definition (pi-ai's
- * `Model`) as its provider's account has it now, and the merged rows filtered by a search.
+ * `Model`) as its provider's account has it now, the merged rows filtered by a search, and the listed providers' image
+ * and classifier models (`typed`, never in the rows: pickers and the chat list show chat models only).
  */
 export const SessionModels = providersPlugin.remote("session-models", {
 	// Keyed by a workspace and which agents there, `NewSessionModels` merged in; the providers with their names one
-	// list (`listed`).
-	version: 4,
+	// list (`listed`). 5: `typed`.
+	version: 5,
 	params: { workspace: WorkspaceId, agents: oneOf("own", "new") },
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -654,13 +674,19 @@ export const SessionModels = providersPlugin.remote("session-models", {
 	state: { complete: bool(), providers: arr(ProviderId), listed: listOf(ListedProvider) },
 	methods: {
 		/**
-		 * Model `model` of model provider `provider` as pi-ai's definition; refused for one not listed or not offered.
+		 * Model `model` of model provider `provider` as pi-ai's definition (a chat model its rows offer, or an image or
+		 * classifier model its kind's `typed` offers); refused for one not listed or not offered.
 		 */
 		definition: method(obj({ provider: ProviderId, model: ModelId }), unknown()),
 		/**
 		 * The listed providers' rows, merged in their order, filtered by provider and model name (each word a prefix).
 		 */
 		list: method(obj({ query: opt(str({ max: 200 })) }), arr(ProviderRows)),
+		/**
+		 * The listed providers' models of type `type`, in their order, filtered as `list` filters (a provider with none left
+		 * out). Read from each provider's kind (`ModelDefinitions`' `typed`) at the call.
+		 */
+		typed: method(obj({ type: TypedModelType, query: opt(str({ max: 200 })) }), arr(TypedProviderRows)),
 	},
-	ticks: { worker: { gives: ["definition", "list"] } },
+	ticks: { worker: { gives: ["definition", "list", "typed"] } },
 });

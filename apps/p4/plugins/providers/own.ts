@@ -4,6 +4,8 @@
 import {
 	type KindName,
 	listOf,
+	lit,
+	type MessageData,
 	map,
 	method,
 	nul,
@@ -18,16 +20,20 @@ import {
 import {
 	type BUILT_IN_MODEL_PROVIDERS,
 	builtInKindOf,
+	COMPATIBLE_APIS,
 	COMPATIBLE_TYPE,
+	type CompatibleApi,
 	CompatibleKind,
 	ConfigRevision,
 	HeaderName,
+	type KeyProblem,
 	ModelId,
 	ModelInfo,
 	ModelsRefreshedAt,
 	ProviderId,
 	type ProviderTypeId,
 } from "./contract.ts";
+import { messages } from "./messages.ts";
 import { providersPlugin } from "./plugin.ts";
 
 /** A built-in model provider kind (see `BUILT_IN_MODEL_PROVIDERS`). */
@@ -59,13 +65,14 @@ export const ModelProviderModels = providersPlugin.remote("model-provider-models
 export const NOT_OFFERED = providersPlugin.id("not-offered");
 
 /**
- * The definitions of this plugin's model providers for a session's own worker (`workspace`: the session), each with
- * the revision a request of it is authorized for (`definition`; the Use rule `SessionModels.definition` has: a
- * provider the session's agents may Use, a model it offers now; another plugin's kind: `NOT_OFFERED`). Admitted as
- * `SessionModels` is; it hands out definitions, never auth.
+ * The definitions of the session's model providers for a session's own worker (`workspace`: the session), the one way
+ * it fetches one (`definition`; the Use rule `SessionModels.definition` has: a provider the session's agents may Use, a
+ * model it offers now): of this plugin's kinds `bound`, with the revision a request of it is authorized for; of another
+ * plugin's kind `plain`, as its kind defines it. Admitted as `SessionModels` is; it hands out definitions, never auth.
  */
 export const WorkerDefinitions = providersPlugin.remote("worker-definitions", {
-	version: 1,
+	// 2: every listed provider's, tagged (was: this plugin's kinds only).
+	version: 2,
 	params: { workspace: WorkspaceId },
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -73,7 +80,10 @@ export const WorkerDefinitions = providersPlugin.remote("worker-definitions", {
 	methods: {
 		definition: method(
 			obj({ provider: ProviderId, model: ModelId }),
-			obj({ definition: unknown(), revision: str() }),
+			union([
+				obj({ kind: lit("bound"), definition: unknown(), revision: str() }),
+				obj({ kind: lit("plain"), definition: unknown() }),
+			]),
 		),
 	},
 	ticks: { worker: { gives: ["definition"] } },
@@ -100,13 +110,17 @@ export function accountTypeOf(kind: KindName): ProviderTypeId | undefined {
  * never a stored secret. Owners only (`admitOwner`).
  */
 export const ProviderKeys = providersPlugin.remote("keys", {
-	version: 1,
+	// 2: each set answers the revision it committed (what the owner's sheet binds its next save to).
+	version: 2,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),
 	state: {},
 	methods: {
-		setKey: method(obj({ provider: ProviderId, value: str({ min: 1, max: 4000 }), revision: ConfigRevision })),
+		setKey: method(
+			obj({ provider: ProviderId, value: str({ min: 1, max: 4000 }), revision: ConfigRevision }),
+			obj({ revision: ConfigRevision }),
+		),
 		setHeader: method(
 			obj({
 				provider: ProviderId,
@@ -114,6 +128,7 @@ export const ProviderKeys = providersPlugin.remote("keys", {
 				value: union([str({ min: 1, max: 4000 }), nul()]),
 				revision: ConfigRevision,
 			}),
+			obj({ revision: ConfigRevision }),
 		),
 		values: method(obj({ provider: ProviderId }), obj({ key: opt(str()), headers: map(str()) })),
 	},
@@ -124,4 +139,28 @@ export function configurableKindOf(kind: KindName) {
 	if (kind === CompatibleKind.name) return CompatibleKind;
 	const providerType = accountTypeOf(kind);
 	return providerType === undefined ? undefined : builtInKindOf(providerType);
+}
+
+/**
+ * One model request's budget for everything it waits on before it is sent: its turn, variables, commands, a stored
+ * credential's refresh, and the worker's one retry with a newer definition (decision 4).
+ */
+export const REQUEST_BUDGET_MS = 15_000;
+
+/** Whether `api` is one a compatible endpoint speaks. */
+export function isCompatibleApi(api: string): api is CompatibleApi {
+	return (COMPATIBLE_APIS as readonly string[]).includes(api);
+}
+
+/** What `problem` says to people and agents, value-free: the variables it misses by name, never a value or a command. */
+export function problemMessage(problem: KeyProblem): MessageData {
+	const names = problem.variables.map((name) => `$${name}`).join(", ");
+	if (problem.kind === "stopped") return messages.message("keyStopped");
+	if (problem.in === "key") {
+		return problem.kind === "missing" ? messages.message("keyMissing", names) : messages.message("keyFailed");
+	}
+	const header = problem.header ?? "";
+	return problem.kind === "missing"
+		? messages.message("headerMissing", header, names)
+		: messages.message("headerFailed", header);
 }

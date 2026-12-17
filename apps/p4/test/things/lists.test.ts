@@ -13,11 +13,16 @@ import {
 	Locate,
 	ManagedRow,
 	ManagedThingsList,
+	Request,
+	RequestInbox,
+	SessionRequests,
+	SessionRequestWrites,
 	type ThingListRow,
 	ThingListRow as ThingListRowSchema,
 	ThingsList,
 	Workspace,
 } from "@earendil-works/p4/v1";
+import { Things } from "@earendil-works/p4/v1/server";
 import { ids } from "@earendil-works/p4/v1/testing";
 import { ThingsStore } from "../../src/things/contract.server.ts";
 import { partyKey } from "../../src/things/contract.ts";
@@ -33,6 +38,7 @@ import {
 	ShareRowOrder,
 	ThingRowOrder,
 } from "../../src/things/lists.ts";
+import { RequestInboxV1 } from "../../src/things/request-contract.ts";
 import { serveWorkspace } from "../../src/things/workspace-object.ts";
 import { TestArea } from "./kinds.ts";
 
@@ -198,7 +204,15 @@ describe("the rows", () => {
 // things"): a row's `kept` (`ThingsList` and `ManagedThingsList` 3, `Locate` 5, their sources 3 and 5), the store's
 // version 19 (`make`'s and `remove`'s `kept`, `kept`, `keptOf`, `restoring`; the things table's version 2 stores the
 // columns). Version 20 adds the runs and policy methods. Version 21 adds `revokeDirectAccess` for synced people:
-// it removes grants from the existing roles table; no stored definition changed.
+// it removes grants from the existing roles table; no stored definition changed. Version 22 adds the Inbox's reads
+// and change signals without changing the existing Things tables. Version 23: the seeded
+// kinds' pushers' members (lock requests, seeds, records, bind and settle). Version 24: `reportPush` and
+// `policyValues`. Version 25 adds request mutations and admission reads. `Workspace` 6 adds the people-only Request tick.
+// Store version 26 and `RequestInbox` 2 add the actionable page. `RequestInbox` 1 keeps its original contract.
+// Store version 27 backs the worker's request history and writes. Version 28 adds `raiseRoleRequest`. Version 29
+// adds `raiseThingRequest` and the Make target in `requestHeads`, read from the existing request input. Store
+// version 30 adds the push step and lock members. Store version 31 and SessionRequestWrites version 2 share one
+// typed worker raise without changing a stored definition.
 describe("the lists' contracts", () => {
 	it("change their declaration only with their version", () => {
 		const pinned = [
@@ -208,6 +222,12 @@ describe("the lists' contracts", () => {
 			Locate,
 			Workspace,
 			ThingsStore,
+			Things,
+			Request,
+			RequestInboxV1,
+			RequestInbox,
+			SessionRequests,
+			SessionRequestWrites,
 			ArchivedList,
 			PickerList,
 			AgentsPicker,
@@ -217,8 +237,14 @@ describe("the lists' contracts", () => {
 			["pi.things.managed-things-list", 4, "7c9f7ae5c10d2be6"],
 			["pi.things.share-list", 2, "6415a0605eaad009"],
 			["pi.things.locate", 6, "10a232f0cf86535b"],
-			["pi.things.workspace", 5, "ddefd3eb7bc7908c"],
-			["pi.things.store", 21, "dbc18ea9f721b6a8"],
+			["pi.things.workspace", 6, "7ae539bd24f52d10"],
+			["pi.things.store", 32, "2c086f4a624da37b"],
+			["pi.things.things", 10, "8babf0e131086fde"],
+			["pi.things.request", 1, "2f4c086d9d5cdf8c"],
+			["pi.things.request-inbox", 1, "ed7deabb9ad9f234"],
+			["pi.things.request-inbox", 2, "ec017cdc9bfeffa5"],
+			["pi.things.session-requests", 1, "6b6d3dcc74f4ab49"],
+			["pi.things.session-request-writes", 2, "7238513afb0fa3a9"],
 			["pi.things.archived-list", 2, "24f9a72bd0638b38"],
 			["pi.things.picker-list", 4, "66f1f23e33d2bdeb"],
 			["pi.things.agents-picker", 3, "74e22928398e7f57"],

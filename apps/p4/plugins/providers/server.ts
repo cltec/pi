@@ -23,10 +23,9 @@ import {
 	type ProviderTypeId,
 } from "./contract.ts";
 import { labelsOf, piAiFlow } from "./credential-flows.ts";
-
 import { BUILT_IN_PROVIDERS, type BuiltInProvider, providerTypeOf } from "./kinds.ts";
 import { serveBuiltInKind, serveCompatibleKind } from "./model-provider.ts";
-import { accountDefinition, serveModelProviderAccount } from "./model-provider-account.ts";
+import { accountDefinition, accountTyped, serveModelProviderAccount } from "./model-provider-account.ts";
 import { serveModelProviderModels } from "./model-provider-models.ts";
 import { serveModelProviderStore } from "./model-provider-store.ts";
 import { ModelsFile } from "./models-file.ts";
@@ -41,7 +40,8 @@ import { contributeCarryOver } from "./restore-carry-over.ts";
 import { serveSessionModels } from "./session-models.ts";
 
 export default defineFacet((host, self) => {
-	thingInterface(host, ModelProviderV5);
+	// Device policy may restrict the kinds implementing it (an admin's entry for the interface binds them all).
+	thingInterface(host, ModelProviderV5, { restrict: true });
 	host.serve(ModelProviderTypes, { compose: firstByKey((type: ModelProviderType) => type.providerType) });
 	host.serve(ModelDefinitions, { compose: firstByKey((source: ModelDefinitionSource) => source.kind) });
 	serveModelProviderStore(host);
@@ -70,6 +70,7 @@ export default defineFacet((host, self) => {
 		definitions.push({
 			kind: Kind.name,
 			definition: (thing, model, ctx) => accountDefinition(providerType, thing, model, ctx),
+			typed: (thing, ctx) => accountTyped(providerType, thing, ctx),
 		});
 	}
 	// The compatible kind: its own flow (a typed key), its account's definitions (its configuration's models alone).

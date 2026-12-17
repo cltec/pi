@@ -26,6 +26,7 @@ import type { PluginSources } from "../../plugin-sources/plugin-sources.ts";
 import type { StartCheck } from "../../start-check.ts";
 import type { Session } from "./index.ts";
 import type { FolderPath, PluginName, SessionId, SignInId } from "./shared/ids.ts";
+import type { MadePlugin, NewPluginArgs } from "./shared/new-plugin.ts";
 import type { PluginOrigin } from "./shared/plugin-manifest.ts";
 import type {
 	ApplyRecord,
@@ -34,10 +35,12 @@ import type {
 	HostFailures,
 	PluginMarks,
 	PluginRow,
+	PluginRowKey,
 	PluginSourceKey,
 	PluginSwitch,
 	PluginsPolicy,
 	ProblemRow,
+	RecheckAnswer,
 	SourceOutcomeEntry,
 	SwitchRequest,
 } from "./shared/plugin-state.ts";
@@ -90,15 +93,19 @@ export { getBuiltinModelDataGeneratedAt } from "@earendil-works/pi-ai/providers/
 // OpenRouter's per-key model list over a catalog, without loading the provider or its model data: a login's own catalog
 // (the providers plugin's account catalogs).
 export { personalizeOpenRouterCatalog } from "@earendil-works/pi-ai/providers/openrouter-user-models";
+// The page a browser lands on after an OAuth redirect, as pi-ai's own sign-ins show it: Auth's callback and every other
+// return a plugin serves look the same.
+export { OAUTH_PAGE_STYLE, type OAuthPageOptions, oauthPageHtml } from "@earendil-works/pi-ai/utils/oauth-page";
 export * from "@earendil-works/pi-durable";
 // Durable's environments, for server code that works with a machine's files (a machine's host, the backup's folder
 // target and its data directory).
 export { type ExecutionEnv, FileError, type Result } from "@earendil-works/pi-durable/env";
 export { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 // pi-env's client, for machine kinds' connections (This device through its daemon, remote machines: an SSH host's
-// connection and its host-key trust, a Radius machine's relayed channel as a `Transport`), programs started there
-// with plain pipes (`openProcess`), their kept terminals (`keptTerminals`, below) and the HTTP requests sent from them
-// (`connectionFetch`, a machine host's `fetch`: `pi-env http` on its connection); the daemons it starts are found by
+// connection and its host-key trust, a Radius machine's relayed channel as a `Transport`), programs started there with
+// plain pipes (`openProcess`), their kept terminals (`keptTerminals`, below) and the HTTP requests sent from them
+// (`connectionFetch`, a machine host's `fetch`: `pi-env http` on its connection), and where a machine's uploads go
+// (`envPathsOn` for This device, `remoteUploadsDir` from a daemon's `hello`); the daemons it starts are found by
 // `piEnvDaemons` (exported below).
 export {
 	type AttachTerminalOptions,
@@ -108,6 +115,7 @@ export {
 	type ConnectionFetch,
 	closeTerminal,
 	connectionFetch,
+	envPathsOn,
 	forgetHostKey,
 	type KeptTerminal,
 	LocalExecutionEnv,
@@ -117,6 +125,7 @@ export {
 	RemoteExecutionEnv,
 	type RemotePlatform,
 	type RemoteTerminal,
+	remoteUploadsDir,
 	type SshConnectOptions,
 	type SshTarget,
 	scanHostKey,
@@ -237,9 +246,13 @@ export {
 	type PluginGroupSource,
 	PluginGroupSources,
 	PluginRosterScope,
+	type PublicAddress,
+	PublicAddresses,
 	Redeemed,
 	RefusalReason,
 	RestoreId,
+	RolePersons,
+	SessionDeliveries,
 	Spent,
 	ThingBlocks,
 	type ThingCleanup,
@@ -288,6 +301,8 @@ export {
 	bindsServer,
 	blockMessage,
 	checkLocks,
+	isLockRefusal,
+	type JudgedRow,
 	type LockedKeep,
 	type PolicyNow,
 	type PolicySlice,
@@ -301,7 +316,8 @@ export {
 	writeBlock,
 } from "../../things/policy.ts";
 export { sameRuns, type ThingRuns } from "../../things/policy-compile.ts";
-export { policySnapshot } from "../../things/policy-serve.ts";
+export { effectsOpen, policySnapshot } from "../../things/policy-serve.ts";
+export { raiseAsServer, serveRequestTypes } from "../../things/request-server.ts";
 export type { Requirement } from "../../things/requires.ts";
 export { serveSelections } from "../../things/selection-list.ts";
 export {
@@ -325,7 +341,14 @@ export {
 	thingServer,
 	workspaceServer,
 } from "../../things/thing-server.ts";
-export { keyedThingId, makeThing, makeWorkspace, setRowFacts, thingIdFor } from "../../things/things-object.ts";
+export {
+	keyedThingId,
+	makeThing,
+	makeWorkspace,
+	setRowFacts,
+	thingIdFor,
+	thingNamed,
+} from "../../things/things-object.ts";
 // `/v1`'s, here too: a server facet checks its own trust boundaries with it, as every host does.
 export { checkValue } from "./shared/check-value.ts";
 export * from "./shared/control.ts";
@@ -353,7 +376,7 @@ export type ServerRuntime = {
 	readonly modelCatalogOrigin: string | null;
 	/**
 	 * This device's home folder (the server option `home`, `os.homedir()` unless given), a real path: the folder `~`
-	 * names on This device, where a new session works unless it names another.
+	 * names on This device.
 	 */
 	readonly home: FolderPath;
 	/**
@@ -407,6 +430,13 @@ export type ServerRuntime = {
 			(change: PluginChange, context: Context): Promise<ChangeAnswer>;
 		};
 		/**
+		 * Check again on plugin folder `key` (`ControlPlugins.recheck`): at its turn among the changes, a targeted apply
+		 * of the folder and the folders claiming its name, with no other pending edit; refused with why, nothing built,
+		 * where its name moved to another folder (also while it was checked), two folders claim it, only a copy the Pi's
+		 * own shadows holds it, or it is no longer listed.
+		 */
+		recheck(key: PluginRowKey, context: Context): Promise<RecheckAnswer>;
+		/**
 		 * The plugin sources (target §21, "Plugin sources"): the effective list followed, a request read from text, the
 		 * inert preview, and every change of a source after the start through `submit`, at its turn of `change`.
 		 */
@@ -449,7 +479,9 @@ export type ServerRuntime = {
 	 * Whether a restart would start (base.md, "Apply and restart"): in a checkout, its packages installed as its
 	 * lockfile says, the built files its bases load not older than their sources, and the server's and the workers'
 	 * code loading in a child process; else not, each problem saying what to run (`npm ci --ignore-scripts`, `npm run
-	 * build`). A release is always ready. Takes seconds (two scans and two loads).
+	 * build`). Not either while the device policy over plugins has a problem the start would refuse (`policy`, each
+	 * problem with its file and place), also one that came while the checkout was checked. A release's checkout is always
+	 * ready. Takes seconds (two scans and two loads).
 	 */
 	startCheck(context: Context): Promise<StartCheck>;
 	/**
@@ -459,6 +491,13 @@ export type ServerRuntime = {
 	readonly failedStarts: readonly FailedStart[];
 	/** The background server's log file: its output and its supervisor's lines (`p4 paths`' `log`). */
 	readonly log: string;
+	/**
+	 * Writes a plugin repository on the server's machine against this p4 (`p4 plugin new`'s scaffold, the control
+	 * plugin's `plugin-new` and the agents' `new`): its folder new, outside every plugin root of every Pi of this machine
+	 * (`~/…` read in `home`), its name no plugin's of this Pi. Refused (`invalid`) as the scaffold refuses, all or
+	 * nothing; answers the folder's real path and the files written.
+	 */
+	newPlugin(request: NewPluginArgs, context: Context): Promise<MadePlugin>;
 	/**
 	 * Closes every open link of sign-in `signIn` (the base records each signed-in person's link under its
 	 * sign-in before any hook sees it): the sign-in plugin calls it after deleting the sign-in's row.
@@ -488,6 +527,12 @@ export type PluginsView = {
 	readonly lastApply: FollowAttach<ApplyRecord | null>;
 	/** What committed changes still owe (`OwedState`), apart from the plugins' pending edits: a new value per change. */
 	readonly owed: FollowAttach<OwedState>;
+	/**
+	 * Each listed plugin's switch as the committed switches and the Pi's `pi.json` set it now, whatever is owed or
+	 * delivered (`SwitchProjection`): what the Plugins page, `p4 plugin list` and the agents' list show, published at
+	 * each commit (also one that rolls nothing out) and each installed discovery.
+	 */
+	readonly projection: FollowAttach<SwitchProjection>;
 	/**
 	 * The device policy over plugins: whether the owner's plugin roots load (fixed at the start), and what the device
 	 * policy's files now would change at the next start (a new value only when that changes).
@@ -550,6 +595,9 @@ export type OwedState = {
 	readonly repositories: { readonly repository: string; readonly source: PluginSourceKey }[];
 };
 
+/** Each listed plugin's switch now, by its name (see `PluginsView.projection`), as JSON. */
+export type SwitchProjection = { readonly plugin: PluginName; readonly switch: PluginSwitch }[];
+
 /** The last discovery as `ControlPlugins` shows it: each plugin and each problem, as rows. */
 export type DiscoveryRows = { plugins: PluginRow[]; problems: ProblemRow[] };
 
@@ -579,8 +627,10 @@ export type WorkerPluginsReport =
 /** The server's process values (`ServerRuntime`), served by the base. */
 // Version 6: `config`; version 7: `plugins.change` and `plugins.owed`; version 8: `plugins.rows`, `plugins.applied` and the
 // judged `plugins.discovery`; version 9: `plugins.sources`; version 10: `configDir` removed (a plugin reads its own
-// config file through `configFile`); version 11: `plugins.policy`; version 12: `excluded`.
-export const ServerRuntime = defineRegistry<never, ServerRuntime>("pi.server-runtime", { version: 12 });
+// config file through `configFile`); version 11: `plugins.policy`; version 12: `excluded`; version 13:
+// `plugins.projection`; version 14: `plugins.recheck`; version 15: `newPlugin`; version 16: `startCheck` may answer
+// `policy` (a reader of the older union would take it for ready and restart into a refused start).
+export const ServerRuntime = defineRegistry<never, ServerRuntime>("pi.server-runtime", { version: 16 });
 
 /**
  * A started session worker as the route gets it: the link to its host, and what to do when the route does not take that

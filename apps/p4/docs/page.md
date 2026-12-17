@@ -21,7 +21,9 @@ kind's page side), §18 (components and hooks), §21 (views, apps, the address, 
   importer as a copy, so what several plugins share on the page is named, never a module's object: a component by its
   token (`plugin(...).component`), a React context by `namedContext(name, fallback)` (`/v1/web`; a `createContext` in
   a contract would be one per copy, its provider and readers never meeting: the transcript's `useSessionSide`, the
-  chrome's `ChromeChoice`).
+  chrome's `ChromeChoice`). The fallback is data (`JsonValue` or `undefined`): the context keeps the first ask's for the
+  page's life, so a function there would keep that plugin generation's code after every apply. Callbacks go in a
+  provider's value.
 - Texts come from `messages.ts` (`useMessages(messages).t`).
 - A heavy library in base page code (`src/web/page.tsx` and what it imports: a formula renderer, a highlighter) loads
   with a literal `import("katex")`: Chord builds it as a chunk of its own, fetched at the first call, sharing the page's
@@ -272,6 +274,18 @@ const action = useAction(held);
   gives references back and takes them again (StrictMode's replayed mount) finds them (`HELD_LINGER_MS`,
   `HELD_LINGER_CAP` in `src/api/v1/web/held-store.ts`). A call out on a reference (`useAction`'s) counts as a user
   until it settles (`HeldStore.keep`), so neither releases it.
+- **A plugin apply ends the linger.** Each move of the host's reloads (Chord's `reloadState`: an apply starting, then
+  ending) releases every lingering reference, and a reference a reader took last before the apply ended (before it or
+  during it) is given back at the turn's end once its last user leaves (a component's give, or a call's answer however
+  late), unless a reader takes it again in that turn (StrictMode's replayed mount). Each plugin generation's contracts
+  are its own objects, which the store files references under: a lingering one would keep a retired generation's code.
+  References in use, their follows and calls out are never cancelled. The page mounted anew at the apply's end takes
+  the references it shows again in that commit ("A plugin apply: the page mounted anew" below), so they linger as any
+  later. The exception to the 30 s: Back right after an apply, to a screen left before its end, may load once.
+  A bound, not a leak: old UI still shown after the reload resolved (Chord's design §21 keeps a restarted object's old
+  attempt contributing until its successor is live) may take a reference of the retired generation once the apply
+  ended; the store can't tell that take from a new reader's, so it lingers as any and the retired generation goes when
+  the linger ends (at most 30 s), never growing (`test/held-apply.test.tsx`).
 - A contract whose holding counts lingers not at all: declared `plugin(name).remote(short, declaration, { linger:
   false })` (a session's `SessionPresence` and `SessionHere`: holding it is being here), a reference no component uses
   is given back at the turn's end unless taken again in it (StrictMode's replayed mount keeps it); a return asks anew.
@@ -281,12 +295,18 @@ const action = useAction(held);
 ## The first wave
 
 A wave is the requests the page sends before reading an answer; each costs a round trip.
-`test/open-request-waves.test.ts` pins them: a document from its row 1, a workspace's link 2, Back within the
-linger 0.
+`test/open-request-waves.test.ts` pins them: a document from its row 2 (hold, then open the text), a workspace's
+link 2, Back to the document within the linger 1 (open its text again). The session defaults commands' background
+list of places is counted separately: nothing drawn waits for its answer.
 
 - Page-wide data (the person, Pi, the owner's plugins) is a `pageHold(self, Hold)`: a component that holds through
   `useHeld` and renders nothing, rendered by the frame from the page's start. It goes out in the first wave.
-- A hold whose params come from another answer is a wave later: hold side by side what needs no answer.
+  The things plugin holds `PublicOrigin` this way: Copy link in a view or the coding rail reads the same live
+  reference through `usePublicHref()` without fetching it on each open. The hook answers `undefined` until that
+  answer is in, and Copy link is offered only then (the command menu, open meanwhile, offers it once it is); a drag
+  carrying a link (a rail row, a sent chip) uses the page's own address until then, never held back.
+- A hold whose params come from another answer is a wave later: hold side by side what needs no answer. A workspace's
+  Settings face asks for its lists, the kinds that group them and the file policy that decides Hide in one wave.
 - **A thing's address names its view to open in one wave.** With `?view=<id>` (also on its arrival address) the page
   host holds that view's object, with its registered `read`, beside `Locate`; a bare `/t/<thing>` waits for `Locate` to
   pick the view, then holds it: two waves. A row that knows its view opens it with
@@ -388,6 +408,39 @@ function Row({ note, write }: { note: Note; write: Write }) {
 - **A long-lived call** (a watch) never runs through an action that also serves the person's controls: it takes an
   action of its own.
 
+## A plugin apply: the page mounted anew
+
+At the end of each client reload of plugin scripts (Chord's `reloadState`: the page's client applying a changed script
+set, its revision moving from applying to done; one whose setup fails too, and each of two in a row) the page's entry
+mounts its whole UI anew, at once: the root under the host is keyed by the reloads that ended (`RemountAtApplies`,
+`src/api/v1/web/remount.ts`; page stand-ins mount their content the same way). Nothing moves at a reload's start, nor
+for an apply that leaves the page's scripts as they were (a server-only edit, a failed build). Every component, memo,
+ref, effect and render closure made before the end goes with it, and so does whatever code of a replaced generation they
+kept (another plugin's component in a memoized prop, a first render's callback): the old generation is collected without
+any rule for it in plugin code ([plugins.md](plugins.md) §7).
+
+A bound, not growth: an object a reload restarts whose successor goes live only after the reload ended (a slow
+`self.open`) still contributes its old generation's entries when the page mounts anew, so that generation can stay until
+the next client reload; with slow successors in two reloads in a row, that is a generation older than the previous one
+(`test/remount-swap.test.tsx`).
+
+What comes back, because it lives outside the components:
+- **The address** and the page's history: nothing navigates (but for an open sheet stack's entry, below).
+- **Held objects** (`useHeld`, `useThing`, the list hooks): a reference that was ready is given back by the old
+  components and taken again by the new ones in the same commit, so their first render is ready with it, nothing is sent
+  for it and nothing lingers. What a replaced facet holds anew, or a mount's own effects do, goes as at any mount.
+- **Page slots** (drafts, folds, layouts) and Chord's page state.
+- **Scroll positions**: the chrome keeps the main area's and its scrollers' per history entry (a transcript by the row
+  at its top) and puts them back as at Back.
+- Registries, the language and the person's preferences: they are the host's.
+
+What is lost at that moment, by design: the focus and the caret, an open menu or popover, an open sheet stack (it closes
+as its owner leaves, the page back on the entry under it, as Back closes it), a text selection, an IME composition under
+way, a drag in progress, every component's own state (`useState`, `useRef`), and a page still drawn while the next
+address loads (a reload ending during a navigation: the page shows as at its first address, no chrome until the next
+page is decided). An iframe (an HTML widget) loads again, a terminal draws again from its stream. Keep what must survive
+a reload in a page slot (a half-typed text is one).
+
 ## State that outlives a component: page slots
 
 Two components of one view share state the React way: `useState` in their parent, passed down, or a context. State
@@ -412,7 +465,12 @@ slotOf(host, DocumentEditing, document).set(false); // the same outside React: r
   takes a part back to `initial` and removes its record (a target met denied).
 - A stored part's record is read once the page knows its person (`Me`, which the chrome holds from its start and which
   answers after the page's first paint): a part nothing set yet answers `initial` until then, and its readers are told
-  when the record comes in. Something drawn in the page's first paint (the text size, the theme) can't wait for it:
+  when the record comes in, once every waiting part is ready (so a reader may act on another part). The wait keeps
+  the live parts' data: the latest stored version's values, a set or remove queued, written once the person is known,
+  also if your plugin was removed meanwhile. It keeps no declaration or `parse` (the record is read through the
+  declaration that reads the part next) and nothing of a version a newer stored version replaced, however long the
+  person takes. A queued set never evicts a record being opened before others of its eviction class, and the page
+  shows a record being opened that any write evicted. Something drawn in the page's first paint (the text size, the theme) can't wait for it:
   that stays outside slots (below). A value you copy out once (a snapshot taken as a list opens, the model picker's
   recent providers) is `initial` if taken that early; read it again at the next use rather than keeping the first copy.
   A `set` before then reads back at once and wins over the stored record; it answers `true`, meaning queued, not saved,
@@ -460,7 +518,7 @@ The rules (whole or paged, no caps, `more`): [plugins.md](plugins.md) §7. On th
   `why`) for `unavailable` and `ErrorLine` for `failed` ("Holds").
 - The paged World hooks (`useArchived`, `useSelection`) keep one list per screen: `screen` defaults to the history
   entry's key, so Back finds its ends; one that outlives navigation in an app names the app's screen
-  (`useSelection(…, { workspace, screen: codingPlugin.id("app") })`). A kind's own `listOf` is a member its holder
+  (`useSelection(…, { workspace, screen: CodingApp })`). A kind's own `listOf` is a member its holder
   reads.
 - **Names of ids a page keeps in its own rows** (a backup's sessions, a sidebar's places it doesn't list): one
   `useTargetNames({ workspaces, things })` over the rows' ids, never a `useWorkspace` or `useLocate` per row; pass each
@@ -636,9 +694,11 @@ useEffect(() => setParentSummary(summary), [summary]); // the parent renders, th
   ```
 
   The bar is on the page's `canvas` with a `border-secondary` hairline at its foot, as Elanor's top navigation; an app's
-  own frame around its content (the coding app's rail, a session's bands of tabs) is `canvas` too, parted from the
-  content by hairlines, as Elanor's `Layout` and `Sidebar` are; what is selected in it takes Elanor's `fill-secondary`
-  (the focused band's tab in use) or the ghost fills (the rail's selected row).
+  own frame around its content (the coding app's rail) is `canvas` too, parted from the content by hairlines, as
+  Elanor's `Layout` and `Sidebar` are; what is selected in it takes Elanor's ghost fills (the rail's selected row). A
+  band of tabs is a code editor's: on `surface`, its tab in use on the content's `canvas`, framed in the band holding
+  the focus: a `fill-selected` hairline along its top, `border-secondary` ones along its sides (except at the group's
+  edge; the sides in a band without the focus too where other tabs stand beside it).
 - **The window's zones**, in an app's window (the host bridge's `--titlebar-area-*` and `--safe-area-inset-*`):
   backgrounds reach the window's edges; the title bar lies in the titlebar area; content stays in the safe area. A
   panel of your own that reaches the window's top (a drawer, a sheet) pads its content below
@@ -698,9 +758,11 @@ useEffect(() => setParentSummary(summary), [summary]); // the parent renders, th
   (`plugins/things/sheet-frame.tsx`). **A question before an act**: a row's act asks in place, `ConfirmPopover {
   trigger, title, text, act, onConfirm, data? }`, a popover beside the row's act button (`trigger`) at its start, at
   every width, so it covers its own row's words and never another row's act (`plugins/things/confirm-popover.tsx`; a
-  sign-in's Sign out, `plugins/chrome/me-sign-ins.tsx`). Its
-  owner moves the focus on where the act takes the row away (the next row's act, else a heading): the popover then
-  leaves it there. An act with no row to anchor to (Restart server from the command menu) asks in
+  sign-in's Sign out, `plugins/chrome/me-sign-ins.tsx`). Closing the question returns focus without running the
+  trigger's own Base UI focus handlers: its tooltip stays closed, so the next Escape reaches the surrounding dialog.
+  Tab and hover still open the tooltip. Where the act takes the row away, its owner moves the focus on (the next
+  row's act, else a heading) and the popover leaves it there. An act with no row to anchor to (Restart server from
+  the command menu) asks in
   `ConfirmSheet { title, text, act, danger?, onConfirm, onClose }`, rendered while it asks (it opens as it mounts, its
   own history entry; `plugins/things/row-sheet.tsx`). Both: Cancel `[data-things-confirm-cancel]`, the act
   `[data-things-confirm-go]`, a refusal inside, only the act's outcome closing it while it is out, Back aborting its
@@ -734,15 +796,17 @@ useEffect(() => setParentSummary(summary), [summary]); // the parent renders, th
   owns the row and names what stands at its end: a preference's component draws only its control, given the ids of
   the row's label and line (`PreferenceControlProps`: `aria-labelledby`, `aria-describedby`), and a choice among values
   is `PreferenceChoice` (Elanor's `Dropdown`, `/v1/web/preferences`); the profile's name is an Elanor `Input` there,
-  saved as it is left. An editor too big for a row is a section of its own (`preferenceSection`, the keys editor's):
+  saved as it is left; a row a plugin adds to the profile (`profileRow`, `/v1/web/preferences`: a linked account's)
+  draws itself with `ProfileValueRow`, the profile's own read-only row, or nothing. An editor too big for a row is a section of its own (`preferenceSection`, the keys editor's):
   target §16.
 - Panes: `PaneLayout` (splits and tabs on a desktop, chips on a phone), a host's grid in a stored page slot of its own
   (`parsePaneTree` reads it back). Hand the layout your whole tree and the panes you have (it hides the rest, never
   filter the tree) and apply each edit it hands to your tree as it is then: `onChange={(edit) => setTree((now) =>
   applyPaneEdit(now, edit))}` (`usePageSlot`'s setter takes an updater, as React state's); a host writing its grid from
   elsewhere too applies the edit to its own latest value (`plugins/coding/area-moves.ts`) (target §21, "The pane grid").
-  A view that should start where its pane's tabs do pads by the grid's `--pane-inset` (each group sets it), with a
-  fallback for when it shows outside a grid: `padding-inline: var(--pane-inset, <its own inset>)`
+  A view that should start where its pane's first tab's content does (its icon, else its title) pads by the grid's
+  `--pane-inset` (each group sets it), with a fallback for when it shows outside a grid: `padding-inline:
+  var(--pane-inset, <its own inset>)`
   (`plugins/coding/coding.module.css`, `.areaView`).
   A pane whose view keeps mounted (a kind's view declaring `keepMounted`) is handed with `keepMounted: true`: while
   another pane shows, the layout keeps its content where it is, hidden, instead of unmounting it (a hidden pane takes
@@ -983,12 +1047,13 @@ useCommand(NewTerminal, canMake ? () => create.run((ctx) => terminals.create({ a
   on that page, which draws its choices with the commands plugin's `CommandGroup` and `CommandItem` (`/v1/web/commands`;
   a choice's `onPick` answers as a handler does, another `{ page }` going deeper, Backspace in the empty field back up;
   `onContinue` goes on within the page, Tab on the highlighted choice) and filters them by `useCommandMenuQuery()`
-  (`useCommandMenuInput().setQuery` sets the query, `useCommandMenuChip` adds a chip of the page's own to the field).
+  (`useCommandMenuInput().setQuery` sets the query, `useCommandMenuChip` adds a chip of the page's own to the field, a
+  parent's before its parts').
   A control opens the menu on a titled page with `useOpenCommandMenu()`.
 - **A narrower part** (a list whose Backspace deletes the selected row) wraps itself in `<CommandScope>`; the base and
   the built-ins draw every other scope (the page, the main area, each hosted view and pane, the sheets and popups, and
   what a title bar item or a drawer portals out of its scope). A command taking args declares their schema (`args`,
-  required by the type); its keys hand them. A view whose content needs its Ctrl chords (a terminal, a code editor) is `<CommandScope keeps="ctrl">`, and
+  required by the type); its keys hand them. A view whose content reads control characters (a terminal) is `<CommandScope keeps="control-keys">`, and
   its own key handling asks `useCommandTakes()` before taking a key, leaving one a command takes alone.
 - **A field's own keys** (the composer's Send: its meaning depends on its state) are commands too, so the person can
   change them; the field listens itself with `useKeyMatch(Send)` in its `onKeyDown` and calls `preventDefault()` on a

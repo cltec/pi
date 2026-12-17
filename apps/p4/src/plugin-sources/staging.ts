@@ -6,7 +6,7 @@
 import { lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { type Context, withAbortSignal } from "@earendil-works/chord/context";
-import { fetchPlugin, type Plugin } from "@earendil-works/chord/plugins";
+import { FetchRefused, fetchPlugin, type Plugin } from "@earendil-works/chord/plugins";
 import {
 	type Artifact,
 	type PluginManifest,
@@ -15,6 +15,7 @@ import {
 	type PluginSourceKey,
 	uuidv7,
 } from "@earendil-works/p4/v1";
+import { hostDependencyIn } from "../host-packages.ts";
 import { readPluginFile } from "../plugin-files.ts";
 import { pluginTsName, readManifest, reservedName } from "../plugin-manifest.ts";
 import { discoverOneRepository } from "../repository-discovery.ts";
@@ -158,6 +159,40 @@ export async function stage(
 			pi.log(`plugin sources: ${label}: ${error.message}\n${error.output}`);
 			return { kind: "failed", why: `${label}: ${error.message}` };
 		}
+		throw error;
+	}
+}
+
+/**
+ * The plugins of `request`'s repository at `dir` (a copy on disk, or a folder) as they will be published under its link:
+ * what the candidate check judges of a change that links what is there without a staging (a pending update's copy, an
+ * approved copy back, a folder come back); why not, when the selection would refuse one of them.
+ */
+export async function linkedPlugins(
+	request: string,
+	label: string,
+	dir: string,
+	origin: PluginOrigin,
+	pi: StagingContext,
+	context: Context,
+): Promise<
+	| { readonly kind: "plugins"; readonly plugins: readonly StagedPlugin[] }
+	| { readonly kind: "refused"; readonly why: string }
+> {
+	const spec = parseSource(request, undefined);
+	if (spec.kind === "refused") return spec;
+	const source = sourceKey(spec);
+	const at: Staging = { spec, source, label, request, pi, context, copy: undefined };
+	const link = symlinkName(source);
+	try {
+		const { plugins: found, problems } = await discoverOneRepository(dir, pi.kinds, context, link);
+		const [problem] = problems;
+		if (problem !== undefined) throw new Refusal(`${relative(dir, problem.path) || "."}: ${problem.error}`);
+		const plugins: StagedPlugin[] = [];
+		for (const plugin of found) plugins.push(await readPlugin(plugin, link, origin, [], at));
+		return { kind: "plugins", plugins };
+	} catch (error) {
+		if (error instanceof Refusal) return { kind: "refused", why: `${label}: ${error.message}` };
 		throw error;
 	}
 }
@@ -403,12 +438,9 @@ function withDeadline(ms: number, context: Context): Context {
 /** A fetch's failure as p4 tells it: an npm package over the bound refused; else a failed command, its text for the log. */
 function fetchFailure(error: unknown, what: string, context: Context): Error {
 	context.abortSignal?.throwIfAborted();
+	// The bound it was refused against, as Chord says it.
+	if (error instanceof FetchRefused) return new Refusal(`unpacks to more than ${error.max / 1024 / 1024} MiB`);
 	const message = error instanceof Error ? error.message : String(error);
-	// Chord's text for an npm package over `maxUnpackedBytes` (it has no typed error for it; staging.test.ts pins the
-	// text: "refuses a package that unpacks past the bound before extracting it").
-	if (/: unpacks to more than \d+ bytes$/.test(message)) {
-		return new Refusal(`unpacks to more than ${MAX_BYTES / 1024 / 1024} MiB`);
-	}
 	if (error instanceof Error && error.name === "AbortError")
 		return new CommandFailed(`${what} took longer than ${FETCH_MS / 60_000} minutes`, "");
 	return new CommandFailed(`${what} failed`, message);
@@ -475,9 +507,7 @@ async function finish(at: Staging, dir: string, artifact: Artifact, origin: Plug
 	const { peers, external, tops } = await readPackages(found, warnings, at);
 	// npm reads an `.npmrc` at an install top when it installs a copy's dependencies (never a folder source's).
 	if (at.copy !== undefined) await refuseNpmrc(tops);
-	const offered = [...new Set(plugins.flatMap((plugin) => plugin.requires))].filter(
-		(name) => !names.has(name) && pi.stateOf(name) === "off",
-	);
+	const offered = offeredOf(plugins, pi.stateOf);
 	if (at.copy !== undefined) {
 		const record = {
 			source,
@@ -615,12 +645,8 @@ async function refuseNpmrc(tops: ReadonlySet<string>): Promise<void> {
 
 /** Refuses a package (`fields`, its `package.json`: a trust boundary) naming p4 or a host package as a dependency. */
 function hostDependency(fields: Record<string, unknown>, name: string, at: Staging): void {
-	for (const field of ["dependencies", "optionalDependencies"]) {
-		const deps = fields[field];
-		if (typeof deps !== "object" || deps === null) continue;
-		const host = Object.keys(deps).find((each) => each === P4_PACKAGE || at.pi.hostPackages.has(each));
-		if (host !== undefined) throw new Refusal(`${name} lists ${host} in its ${field}: the host gives it`);
-	}
+	const host = hostDependencyIn(fields, at.pi.hostPackages);
+	if (host !== undefined) throw new Refusal(`${name} lists ${host.name} in its ${host.field}: the host gives it`);
 }
 
 /**
@@ -641,4 +667,18 @@ async function requireTool(tool: string, pi: StagingContext, context: Context): 
 		pi.tools.set(tool, present);
 	}
 	if (!present) throw new Refusal(`${tool} isn't installed on this computer`);
+}
+
+/**
+ * What an install of `plugins` may turn on: the plugins they require (none of their own) that are off now, by
+ * `stateOf`, in their order.
+ */
+export function offeredOf(
+	plugins: readonly StagedPlugin[],
+	stateOf: (name: PluginName) => "on" | "off" | "missing",
+): PluginName[] {
+	const names = new Set<string>(plugins.map(({ manifest }) => manifest.name));
+	return [...new Set(plugins.flatMap((plugin) => plugin.requires))].filter(
+		(name) => !names.has(name) && stateOf(name) === "off",
+	);
 }

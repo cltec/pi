@@ -4,7 +4,7 @@
 
 import { MANIFEST_BOUNDS, type PluginManifest, type PluginName, type PluginOrigin } from "@earendil-works/p4/v1";
 import { arr, obj, oneOf, opt, type Schema, str } from "@earendil-works/pi-schema";
-import { pluginNameProblem } from "./api/v1/shared/plugin.ts";
+import { kebabPart, pluginNameProblem } from "./api/v1/shared/plugin.ts";
 
 /** A manifest's text as read: its manifest with warnings, or why it is refused and the name it says, if any. */
 export type ManifestRead =
@@ -325,6 +325,7 @@ export const PLUGIN_ICONS: ReadonlySet<string> = new Set([
 	"dock_to_right",
 	"download",
 	"draft",
+	"draw",
 	"edit",
 	"edit_square",
 	"error",
@@ -338,6 +339,9 @@ export const PLUGIN_ICONS: ReadonlySet<string> = new Set([
 	"home",
 	"how_to_vote",
 	"info",
+	"ink_eraser",
+	"keep",
+	"keep_off",
 	"keyboard_arrow_down",
 	"keyboard",
 	"key",
@@ -349,21 +353,28 @@ export const PLUGIN_ICONS: ReadonlySet<string> = new Set([
 	"menu",
 	"more_horiz",
 	"move_up",
+	"neurology",
 	"open_in_full",
 	"person_add",
 	"person",
 	"person_remove",
+	"plug_connect",
+	"redo",
 	"refresh",
 	"reply",
 	"restart_alt",
 	"search",
+	"settings_ethernet",
 	"settings",
 	"shapes",
 	"smart_toy",
 	"steps",
 	"stop_circle",
+	"subdirectory_arrow_right",
 	"terminal",
+	"title",
 	"unarchive",
+	"undo",
 	"upload_file",
 	"visibility",
 	"visibility_off",
@@ -371,7 +382,7 @@ export const PLUGIN_ICONS: ReadonlySet<string> = new Set([
 ]);
 
 /** A plugin name as `pluginNameProblem` takes one: dot-separated kebab-case parts, not `pi`, nothing under `mcp`. */
-const NAME_PATTERN = "^(?!pi$)(?!mcp(\\.|$))[a-z][a-z0-9]*(-[a-z0-9]+)*(\\.[a-z][a-z0-9]*(-[a-z0-9]+)*)*$";
+const NAME_PATTERN = `^(?!pi$)(?!mcp(\\.|$))${kebabPart()}(\\.${kebabPart()})*$`;
 
 /** A required text of at most `max` characters with something besides white space in it. */
 function textField(max: number, description: string): Schema<string> {

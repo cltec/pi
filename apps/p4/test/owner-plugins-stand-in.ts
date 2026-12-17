@@ -73,6 +73,7 @@ export function ownerPluginsStandIn(
 						problems: problems.list(self, "problems").value,
 						failing: failing.list(self, "failing").value,
 						marks: constant({ dirty: [], install: [], set: true, base: [] }),
+						toApply: constant(0),
 						lastApply: constant(null),
 						supervised: constant(false),
 						policy: constant({ ownFolder: { on: true, origin: null }, change: { kind: "same" } }),
@@ -82,6 +83,8 @@ export function ownerPluginsStandIn(
 							calls.answer({ contract: ControlPlugins.name, params, method: "restart", args }, ctx),
 						switch: (args, ctx) =>
 							calls.answer({ contract: ControlPlugins.name, params, method: "switch", args }, ctx),
+						recheck: (args, ctx) =>
+							calls.answer({ contract: ControlPlugins.name, params, method: "recheck", args }, ctx),
 						more: async () => null,
 						details: async () => NO_DETAILS,
 						file: async () => ({ kind: "none" }) as const,
